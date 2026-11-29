@@ -1,0 +1,24 @@
+# DebugShare settings, read by the debugshare service.
+# Uncomment and change what you need, then: sudo systemctl restart debugshare
+#
+# DebugShare speaks plain HTTP. Put it behind an HTTPS reverse proxy or tunnel
+# (e.g. Cloudflare Tunnel) and don't expose the port directly to the internet.
+
+# Listen address. Use 127.0.0.1:8090 if only a local proxy/tunnel should reach it.
+#DEBUGSHARE_BIND=0.0.0.0:8090
+
+# Default storage per user (admins can override it per user): 500M, 10G, 1T, unlimited
+#DEBUGSHARE_QUOTA=10G
+
+# Total size of the shared GIF library
+#DEBUGSHARE_GIF_LIBRARY=2G
+
+# STUN/TURN servers for calls, as JSON. [] = direct links only on the same LAN.
+#DEBUGSHARE_ICE=[{"urls":"stun:stun.cloudflare.com:3478"}]
+
+# 1 = login cookie always Secure (only if nobody uses a plain-http address)
+#DEBUGSHARE_SECURE_COOKIE=0
+
+# Password for the first 'admin' account (first start only; otherwise a random
+# one is printed to: journalctl -u debugshare | grep password)
+#DEBUGSHARE_ADMIN_PASSWORD=

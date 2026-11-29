@@ -4,6 +4,9 @@
 
 - The version (from `Cargo.toml`) is in the account menu, on the admin Status
   page and in the startup log line. `debugshare --version` prints it.
+- **Release packages:** `packaging/build-release.sh` builds a .deb and a
+  .tar.gz (with `install.sh`) for arm64 and amd64. Settings can now live in
+  `/etc/default/debugshare`, which upgrades never overwrite.
 - The README has screenshots and a note that DebugShare speaks plain HTTP and
   belongs behind an HTTPS proxy or tunnel.
 

@@ -112,13 +112,59 @@ appended to:
 To restore, stop the service, unpack it back into `/var/lib`, then
 `sudo chown -R debugshare: /var/lib/debugshare` and start the service again.
 
+## Release packages
+
+    ./packaging/build-release.sh
+
+builds static binaries for **arm64** and **amd64** and writes to `dist/`:
+
+| File | For |
+|---|---|
+| `debugshare_<ver>_arm64.deb`, `debugshare_<ver>_amd64.deb` | Debian, Ubuntu, Raspberry Pi OS, Armbian |
+| `debugshare-<ver>-linux-arm64.tar.gz`, `…-amd64.tar.gz` | any Linux with systemd |
+| `SHA256SUMS-<ver>` | checksums |
+
+The binaries are static (musl), so one package works on any distro version.
+The script needs the `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl`
+Rust targets, `aarch64-linux-gnu-gcc` and `dpkg-deb`.
+
+Both packages install the same service: it runs as the `debugshare` user, keeps its
+data in `/var/lib/debugshare`, and reads settings from `/etc/default/debugshare`.
+That file is never overwritten by an upgrade.
+
 ## Fresh install (new machine)
+
+**Debian/Ubuntu (.deb):**
+
+    sudo apt install ./debugshare_0.1.0_amd64.deb      # or _arm64.deb
+    sudo journalctl -u debugshare | grep password      # initial admin password
+
+The service starts straight away. The binary is `/usr/bin/debugshare`.
+`sudo apt install` of a newer .deb upgrades and restarts it.
+`sudo apt remove debugshare` stops and removes it; data in `/var/lib/debugshare`
+is kept, even on purge.
+
+**Any systemd Linux (.tar.gz):**
+
+    tar xzf debugshare-0.1.0-linux-amd64.tar.gz        # or -arm64
+    cd debugshare-0.1.0-linux-amd64
+    sudo ./install.sh
+    sudo journalctl -u debugshare | grep password      # initial admin password
+
+This installs `/usr/local/bin/debugshare` and `/etc/systemd/system/debugshare.service`.
+Running `install.sh` from a newer tarball upgrades and restarts it, and
+`sudo ./uninstall.sh` removes it (data and settings are kept).
+
+**By hand:**
 
     sudo install -m755 debugshare /usr/local/bin/
     sudo useradd -r -s /usr/sbin/nologin -d /var/lib/debugshare debugshare
     sudo cp debugshare.service /etc/systemd/system/
     sudo systemctl daemon-reload && sudo systemctl enable --now debugshare
     journalctl -u debugshare | grep password      # initial admin password
+
+Change settings in `/etc/default/debugshare` (see `packaging/debugshare.default`),
+then `sudo systemctl restart debugshare`.
 
 On first start a user `admin` is created with a random password printed to the
 log (or set `DEBUGSHARE_ADMIN_PASSWORD` before the first start). **Change it
@@ -135,7 +181,11 @@ straight away** via *Change password*.
 
 Then add the public hostname → `http://localhost:8090` in the Cloudflare dashboard.
 
-## Configuration (env vars, set in `debugshare.service`)
+## Configuration (env vars, set in `/etc/default/debugshare`)
+
+Defaults are in `debugshare.service`; anything in `/etc/default/debugshare`
+overrides them.
+
 
 | Var | Default | |
 |---|---|---|
@@ -673,3 +723,4 @@ Example:
     docs/screenshots/  the README's screenshots
     static/          index.html, messenger.js, login.html, signup.html, vendor/ (xterm.js 6, fit addon — MIT)
     debugshare.service, cloudflared-debugshare.service   systemd units
+    packaging/       build-release.sh (.deb + .tar.gz), install.sh, uninstall.sh, deb scripts, settings template

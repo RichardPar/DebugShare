@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+if [ "$1" = "purge" ] && [ -d /var/lib/debugshare ]; then
+    echo "DebugShare data was kept in /var/lib/debugshare (users, chats, files)."
+    echo "Delete it yourself if you no longer need it."
+fi
+
+exit 0

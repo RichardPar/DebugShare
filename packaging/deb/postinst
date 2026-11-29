@@ -1,0 +1,28 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    if ! getent passwd debugshare >/dev/null; then
+        adduser --system --group --no-create-home --home /var/lib/debugshare \
+            --shell /usr/sbin/nologin debugshare >/dev/null
+    fi
+
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        if [ -z "$2" ]; then
+            # First install
+            systemctl enable --now debugshare.service
+            echo
+            echo "DebugShare is running on port 8090 (plain HTTP)."
+            echo "Put it behind an HTTPS reverse proxy or tunnel before exposing it."
+            echo "Initial admin password:  sudo journalctl -u debugshare | grep password"
+            echo "Settings:                /etc/default/debugshare"
+            echo
+        else
+            # Upgrade
+            systemctl try-restart debugshare.service
+        fi
+    fi
+fi
+
+exit 0

@@ -13,6 +13,8 @@ Environment=DEBUGSHARE_QUOTA=10G
 # The login cookie is marked Secure automatically for HTTPS (tunnel) visitors.
 # 1 = always Secure (only if nobody uses the plain-http LAN address).
 Environment=DEBUGSHARE_SECURE_COOKIE=0
+# Local settings go here (kept across upgrades); they override the defaults above.
+EnvironmentFile=-/etc/default/debugshare
 ExecStart=/usr/local/bin/debugshare
 # always come back (crash, kill, or a clean exit), after a short pause
 Restart=always
