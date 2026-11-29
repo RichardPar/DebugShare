@@ -163,7 +163,7 @@ pub async fn signup_page() -> Response {
             (header::REFERRER_POLICY, "no-referrer"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        Html(SIGNUP_HTML.replace("{{APP_NAME}}", APP_NAME)),
+        Html(SIGNUP_HTML.replace("{{APP_NAME}}", APP_NAME).replace("{{V}}", asset_version())),
     )
         .into_response()
 }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{APP_NAME}} – Login</title>
-<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg?v={{V}}">
 <style>
   .logo { display:block; width:72px; height:72px; margin:0 auto 4px; }
   h1 { text-align:center; }
@@ -25,7 +25,7 @@
 </head>
 <body>
 <form method="post" action="/login">
-  <img class="logo" src="/static/logo.svg" alt="">
+  <img class="logo" src="/static/logo.svg?v={{V}}" alt="">
   <h1>{{APP_NAME}}</h1>
   <div class="err" id="err">Wrong username or password.</div>
   <div class="err" id="locked">Too many failed attempts from your network. Try again in <span id="mins"></span> minutes.</div>

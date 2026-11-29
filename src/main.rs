@@ -409,7 +409,7 @@ async fn index(_u: CurrentUser) -> Response {
 }
 
 async fn login_page() -> Html<String> {
-    Html(LOGIN_HTML.replace("{{APP_NAME}}", APP_NAME))
+    Html(LOGIN_HTML.replace("{{APP_NAME}}", APP_NAME).replace("{{V}}", asset_version()))
 }
 
 #[derive(Deserialize)]
