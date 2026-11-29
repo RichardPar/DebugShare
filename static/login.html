@@ -4,7 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{APP_NAME}} – Login</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
 <style>
+  .logo { display:block; width:72px; height:72px; margin:0 auto 4px; }
+  h1 { text-align:center; }
   :root { color-scheme: light dark; --bg:#f4f5f7; --card:#fff; --fg:#1d2330; --muted:#6b7280; --line:#d9dce3; --accent:#3b6ef5; --err:#d14343; }
   @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1d2027; --fg:#e6e8ee; --muted:#9aa1ad; --line:#323743; --accent:#6b93ff; --err:#ff7070; } }
   * { box-sizing: border-box; }
@@ -22,6 +25,7 @@
 </head>
 <body>
 <form method="post" action="/login">
+  <img class="logo" src="/static/logo.svg" alt="">
   <h1>{{APP_NAME}}</h1>
   <div class="err" id="err">Wrong username or password.</div>
   <div class="err" id="locked">Too many failed attempts from your network. Try again in <span id="mins"></span> minutes.</div>

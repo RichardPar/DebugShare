@@ -54,6 +54,7 @@ const XTERM_JS: &str = include_str!("../static/vendor/xterm.js");
 const XTERM_CSS: &str = include_str!("../static/vendor/xterm.css");
 const XTERM_FIT_JS: &str = include_str!("../static/vendor/addon-fit.js");
 const MESSENGER_JS: &str = include_str!("../static/messenger.js");
+const LOGO_SVG: &str = include_str!("../static/logo.svg");
 
 // ---------- state ----------
 
@@ -385,7 +386,7 @@ fn asset_version() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| {
         let mut h: u64 = 0xcbf29ce484222325; // FNV-1a
-        for part in [XTERM_JS, XTERM_CSS, XTERM_FIT_JS, MESSENGER_JS] {
+        for part in [XTERM_JS, XTERM_CSS, XTERM_FIT_JS, MESSENGER_JS, LOGO_SVG] {
             for b in part.bytes() {
                 h = (h ^ b as u64).wrapping_mul(0x100000001b3);
             }
@@ -895,6 +896,14 @@ async fn main() {
         .route("/ws/call/{id}", get(messenger::media_socket))
         .route("/api/ice", get(messenger::ice))
         .route("/ws/messenger", get(messenger::socket))
+        .route(
+            "/static/logo.svg",
+            get(|| async { asset("image/svg+xml", LOGO_SVG) }),
+        )
+        .route(
+            "/favicon.ico",
+            get(|| async { asset("image/svg+xml", LOGO_SVG) }),
+        )
         .route(
             "/static/messenger.js",
             get(|| async { asset("text/javascript", MESSENGER_JS) }),

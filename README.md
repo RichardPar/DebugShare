@@ -1,4 +1,8 @@
-# DebugShare
+<p align="center"><img src="static/logo.svg" width="160" alt="DebugShare logo"></p>
+
+<h1 align="center">DebugShare</h1>
+
+<p align="center"><b>Share the serial port, the files, the chat and the call: bring up hardware together, from anywhere.</b></p>
 
 ## Why this exists
 
