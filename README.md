@@ -44,20 +44,19 @@ The account menu, with the running version at the bottom.
 
 <br clear="right">
 
-## Deployment (current)
+## Deployment
 
 | | |
 |---|---|
-| Public URL | the HTTPS address (Cloudflare Tunnel) |
+| Public URL | `https://<your-hostname>` (Cloudflare Tunnel or another HTTPS proxy) |
 | LAN URL | `http://<box-ip>:8090` |
-| Host | Linux box (Armbian bookworm, aarch64) |
+| Host | any Linux box (built here for aarch64) |
 | App service | `debugshare` — binary `/usr/local/bin/debugshare`, data `/var/lib/debugshare`, runs as user `debugshare` |
-| Tunnel service | `cloudflared-debugshare` — tunnel `<tunnel-id>`, token in `/etc/cloudflared/debugshare.token` (root, 600) |
+| Tunnel service | `cloudflared-debugshare` — token in `/etc/cloudflared/debugshare.token` (root, 600) |
 
 Both services are enabled at boot. The tunnel is token-based (remotely managed):
 its public hostname → `http://localhost:8090` is set in the Cloudflare dashboard
-(Zero Trust → Networks → Tunnels). Older files in `/etc/cloudflared/` belong to
-other, unused tunnels and are not used by this service.
+(Zero Trust → Networks → Tunnels).
 
 Useful commands on the box:
 
@@ -529,7 +528,7 @@ Another reverse proxy on the box works too, if it sets `X-Forwarded-For`.
 They shouldn't any more (chunked). If a script uses the single-request
 `POST /api/upload` endpoint, send it to the LAN address instead of the tunnel.
 
-### Can't reach the HTTPS address right after setup
+### Can't reach the public hostname right after setup
 
 Local DNS may have cached the "doesn't exist" answer; wait ~30 min or
 `resolvectl flush-caches`.

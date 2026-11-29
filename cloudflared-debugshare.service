@@ -1,5 +1,5 @@
 [Unit]
-Description=Cloudflare Tunnel for DebugShare (tunnel <tunnel-id>)
+Description=Cloudflare Tunnel for DebugShare
 After=network-online.target debugshare.service
 Wants=network-online.target
 # keep retrying forever (e.g. no network yet at boot) instead of giving up

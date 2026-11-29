@@ -67,7 +67,7 @@
 
 ## 2026-11-29 — Emoji, nudges, winks, memes and a self-hosted GIF library
 
-Live on the HTTPS address. Everything runs on the box; there's no
+Everything runs on the box; there's no
 GIPHY or other outside service. The message box has four new buttons:
 📎 😊 **GIF** ✨.
 
