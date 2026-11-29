@@ -1,4 +1,4 @@
-// DebugShare messenger: friends, chats (1:1 and groups) and audio/video calls.
+// DebugShare messenger: friends, chats (groups of up to 32, and direct chats) and audio/video calls.
 //
 // Calls: each browser encodes its own mic (Opus) and camera/screen (VP8/H.264) with WebCodecs.
 // Frames go to every other participant either

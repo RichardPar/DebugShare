@@ -1,5 +1,12 @@
 # DebugShare – release notes
 
+## 0.1.0 — Version number
+
+- The version (from `Cargo.toml`) is in the account menu, on the admin Status
+  page and in the startup log line. `debugshare --version` prints it.
+- The README has screenshots and a note that DebugShare speaks plain HTTP and
+  belongs behind an HTTPS proxy or tunnel.
+
 ## 2026-11-29 (later) — Delete messages, tidier message box, GIF categories
 
 ### A tidier header

@@ -3,8 +3,9 @@
 A small self-hosted file dump and serial-debug tool:
 
 - **Login** with an admin **user manager**, and **invite codes** so people can create their own account
-- A **messenger**: friend requests, 1:1 and group chats, and audio/video calls
-  with screen sharing (direct between browsers when possible, otherwise
+- A **messenger** for groups (1:n, up to 32 people) as well as direct chats
+  between two friends, with friend requests, and group or direct audio/video
+  calls with screen sharing (direct between browsers when possible, otherwise
   through the tunnel)
 - An admin **Status** page: who's logged in, live connections, IP addresses and login attempts
 - A **private file space per user**, with folders
@@ -17,6 +18,31 @@ A small self-hosted file dump and serial-debug tool:
 One static binary (~3.3 MB, pure Rust, no database). Users, shares, invites,
 friends and groups are small JSON files, and chat history is one JSON-lines file
 per conversation. All web assets (including xterm.js) are embedded.
+
+> **Plain HTTP only.** DebugShare has no TLS of its own: it serves plain HTTP
+> and is meant to sit behind an HTTPS reverse proxy or tunnel (here, Cloudflare
+> Tunnel). Don't expose port 8090 directly to the internet. Over plain HTTP,
+> passwords and session cookies cross the network unencrypted, and browsers
+> turn off calls, screen sharing and the serial terminal (they need HTTPS).
+> The plain-HTTP LAN address is for trusted networks only.
+
+The version is set in `Cargo.toml`. Run `debugshare --version` to see it; the
+account menu and the admin Status page show it too.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![My files](docs/screenshots/files.png) | ![Messenger](docs/screenshots/messenger.png) |
+| **My files:** drag & drop uploads, folders, sharing | **Messenger:** chats, groups, calls |
+| ![User manager](docs/screenshots/users.png) | ![Status](docs/screenshots/status.png) |
+| **User manager** and invite codes (admin) | **Status:** sessions, connections, IPs, logins (admin) |
+
+<img src="docs/screenshots/account-menu.png" alt="Account menu" width="340" align="right">
+
+The account menu, with the running version at the bottom.
+
+<br clear="right">
 
 ## Deployment (current)
 
@@ -52,9 +78,14 @@ For local testing: `cargo build --release` and run
 
 ## Update the running box
 
+Bump `version` in `Cargo.toml` first, so you can tell which build is running.
+
     scp target/aarch64-unknown-linux-musl/release/debugshare <user>@<box-ip>:/tmp/
     ssh -t <user>@<box-ip> \
       'sudo install -m755 /tmp/debugshare /usr/local/bin/ && rm /tmp/debugshare && sudo systemctl restart debugshare'
+
+To check the new build is running: `journalctl -u debugshare -n 20 | grep listening`
+shows `DebugShare <version> listening on …`.
 
 Scripts and styles are requested with a version tag (`?v=…`) built from their
 contents, so after an update neither browsers nor Cloudflare's cache serve stale
@@ -123,7 +154,7 @@ Then add the public hostname → `http://localhost:8090` in the Cloudflare dashb
 
 *My files*, *Shared with me* and *Serial* are tabs across the top. On the right
 are the 💬 Messenger button and a round icon with your initials, which opens your
-account menu (*Change password*, *Log out*). Admins also get a **☰** menu on the
+account menu (*Change password*, *Log out*, and the running version). Admins also get a **☰** menu on the
 left with *User management*, *Settings* and *Status*. A red dot on ☰ means there
 were failed logins in the last 24 h. When the window is narrow (or a wide
 messenger is docked), the tabs move into ☰ too.
@@ -179,7 +210,7 @@ The **Status** tab refreshes every 5 s. The tab shows a red badge with the
 number of failed logins in the last 24 h. It shows:
 
 - **Summary:** users online now, login sessions, live connections, uploads in
-  progress, IP addresses seen, failed logins (24 h), and server uptime.
+  progress, IP addresses seen, failed logins (24 h), and server uptime with the running version.
 - **Logged in:** every active session with user, IP, browser, when they logged
   in and when they were last active. *Online* means a request in the last 30 s;
   open pages poll every 5 s. **Log out** ends that session immediately, but it
@@ -234,8 +265,8 @@ Inside the messenger:
   **Accept** or **Decline**. If you both ask each other, you're friends straight
   away. Only friends can message or call each other. *⋯ → Remove friend* undoes
   it; the history is kept.
-- **Chats:** every friend has a direct chat. **New group** makes a group with any
-  of your friends (up to 32 people). In a group, *⋯* lets you rename it, add your
+- **Chats:** chats are 1:n. **New group** makes a group with any of your
+  friends (up to 32 people), and every friend also has a direct chat with you. In a group, *⋯* lets you rename it, add your
   own friends, see members, or leave. The person who created the group can
   remove people.
 - Messages arrive instantly, with *typing…* and *Seen* / *Seen by …*, unread
@@ -596,7 +627,7 @@ All endpoints need the `debugshare_session` cookie from `POST /login`
 | GET/POST/PUT/DELETE | `/api/users…` | user manager (admin); `PUT {quota: "5G"\|"unlimited"\|"default"}` sets a quota |
 | GET/POST | `/api/invites` `{note, uses, days}` | list / create invite codes (admin) |
 | DELETE | `/api/invites/{code}` | revoke an invite (admin) |
-| GET | `/api/status` | sessions, connections, uploads, IPs, login attempts (admin) |
+| GET | `/api/status` | version, sessions, connections, uploads, IPs, login attempts (admin) |
 | DELETE | `/api/status/sessions/{id}` | log out one session (admin) |
 | POST | `/api/signup` `{code, username, password}` | create an account with an invite (no login needed; code in the body, never the URL) |
 | GET | `/api/friends` | friends, incoming and outgoing requests |
@@ -640,5 +671,6 @@ Example:
     src/status.rs    admin status: client IPs, sessions, connections, login attempts
     src/uploads.rs   chunked/resumable uploads
     src/serial.rs    serial port relay (WebSockets), per-user port sharing
+    docs/screenshots/  the README's screenshots
     static/          index.html, messenger.js, login.html, signup.html, vendor/ (xterm.js 6, fit addon — MIT)
     debugshare.service, cloudflared-debugshare.service   systemd units

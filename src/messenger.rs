@@ -1,4 +1,4 @@
-//! Messenger: friends, conversations (1:1 and groups), chat, and audio/video calls.
+//! Messenger: friends, conversations (groups of up to 32, and direct chats), chat, and audio/video calls.
 //!
 //! * Friendships (`friends.json`): a request is pending until the other person accepts.
 //! * Conversations: every pair of friends has a direct one (`d-<a>+<b>`, `+` can't be in a
