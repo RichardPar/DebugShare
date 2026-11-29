@@ -1,0 +1,13 @@
+[Unit]
+Description=Cloudflare Tunnel for DebugShare (tunnel <tunnel-id>)
+After=network-online.target debugshare.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/debugshare.token
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+[Unit]
+Description=DebugShare file dump
+After=network.target
+
+[Service]
+User=debugshare
+Environment=DEBUGSHARE_BIND=0.0.0.0:8090
+Environment=DEBUGSHARE_DATA=/var/lib/debugshare
+# Set to 1 when served over HTTPS (reverse proxy)
+Environment=DEBUGSHARE_SECURE_COOKIE=0
+ExecStart=/usr/local/bin/debugshare
+StateDirectory=debugshare
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

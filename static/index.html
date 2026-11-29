@@ -1,0 +1,1183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{APP_NAME}}</title>
+<link rel="stylesheet" href="/static/xterm.css">
+<style>
+  :root { color-scheme: light dark; --bg:#f4f5f7; --card:#fff; --fg:#1d2330; --muted:#6b7280; --line:#d9dce3; --accent:#3b6ef5; --err:#d14343; --ok:#2f9e5b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1d2027; --fg:#e6e8ee; --muted:#9aa1ad; --line:#323743; --accent:#6b93ff; --err:#ff7070; --ok:#4cc47e; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:6px; padding:10px 20px; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0 14px 0 0; }
+  header nav { display:flex; gap:4px; flex:1; flex-wrap:wrap; }
+  header nav a { padding:6px 12px; border-radius:7px; color:inherit; text-decoration:none; font-size:14px; }
+  header nav a:hover { background:color-mix(in srgb, var(--fg) 7%, transparent); }
+  header nav a.on { background:color-mix(in srgb, var(--accent) 15%, transparent); color:var(--accent); font-weight:600; }
+  .who { color:var(--muted); font-size:13px; }
+  main { max-width:1100px; margin:0 auto; padding:20px; display:grid; gap:20px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  h2 { font-size:15px; margin:0 0 12px; }
+  button { font:inherit; font-size:13px; padding:6px 12px; border:1px solid var(--line); border-radius:7px; background:transparent; color:inherit; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--err); }
+  button:disabled { opacity:.45; cursor:default; }
+  button:hover:not(:disabled) { filter:brightness(1.1); }
+  input[type=text], input[type=password] { font:inherit; font-size:14px; padding:6px 9px; border:1px solid var(--line); border-radius:7px; background:transparent; color:inherit; }
+  select { font:inherit; font-size:13px; padding:5px 7px; border:1px solid var(--line); border-radius:7px; background:var(--card); color:inherit; }
+  label.chk { display:inline-flex; gap:5px; align-items:center; font-size:13px; }
+  #drop { border:2px dashed var(--line); border-radius:12px; padding:30px 20px; text-align:center; color:var(--muted); cursor:pointer; transition:.15s; }
+  #drop strong { color:var(--fg); display:block; font-size:16px; margin-bottom:4px; }
+  body.dragging #drop { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 10%, transparent); color:var(--fg); }
+  #overlay { position:fixed; inset:0; display:none; place-items:center; background:color-mix(in srgb, var(--accent) 18%, transparent); border:4px dashed var(--accent); font-size:26px; font-weight:600; pointer-events:none; z-index:10; }
+  body.dragging #overlay { display:grid; }
+  #queue:empty { display:none; }
+  #queue { margin-top:14px; display:grid; gap:8px; }
+  .job { font-size:13px; display:grid; grid-template-columns:1fr auto; gap:4px 12px; }
+  .job .bar { grid-column:1 / -1; height:5px; background:var(--line); border-radius:3px; overflow:hidden; }
+  .job .bar > div { height:100%; width:0; background:var(--accent); transition:width .1s; }
+  .job.done .bar > div { background:var(--ok); }
+  .job.fail { color:var(--err); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  td.num { text-align:right; white-space:nowrap; color:var(--muted); font-variant-numeric:tabular-nums; }
+  td.act { text-align:right; white-space:nowrap; }
+  th.num { text-align:right; }
+  td.act button { margin-left:4px; }
+  td a { color:var(--accent); text-decoration:none; word-break:break-all; }
+  td a:hover { text-decoration:underline; }
+  .ico { display:inline-block; width:1.4em; }
+  .empty { color:var(--muted); text-align:center; padding:20px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .spread { justify-content:space-between; }
+  .hidden { display:none !important; }
+  .tag { font-size:11px; padding:1px 7px; border-radius:10px; background:color-mix(in srgb, var(--accent) 18%, transparent); color:var(--accent); white-space:nowrap; }
+  .tag.bad { background:color-mix(in srgb, var(--err) 18%, transparent); color:var(--err); }
+  .tag.ok { background:color-mix(in srgb, var(--ok) 18%, transparent); color:var(--ok); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(128px, 1fr)); gap:10px; margin-bottom:22px; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  .card b { display:block; font-size:24px; font-variant-numeric:tabular-nums; }
+  .card span { font-size:12px; color:var(--muted); }
+  #view-status h2 { margin-top:24px; }
+  #view-status td { font-size:13px; }
+  #view-status td.mono { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12px; }
+  .tag.grey { background:color-mix(in srgb, var(--fg) 10%, transparent); color:var(--muted); }
+  .crumbs { font-size:15px; font-weight:600; }
+  .crumbs a { color:var(--accent); text-decoration:none; }
+  .crumbs span.sep { color:var(--muted); margin:0 6px; font-weight:400; }
+  .warn { font-size:13px; padding:8px 12px; border-radius:8px; background:color-mix(in srgb, var(--err) 12%, transparent); margin-bottom:10px; }
+  .live { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--ok); margin-right:5px; vertical-align:middle; }
+  .live.off { background:var(--muted); }
+  .term { height:max(320px, calc(100vh - 290px)); background:#0d1014; border-radius:8px; padding:6px; margin:10px 0 0; }
+  body[data-view=serial] main { max-width:none; }
+  .term.max { position:fixed; inset:0; height:auto; margin:0; border-radius:0; padding:8px; z-index:30; }
+  #termRestore { position:fixed; top:10px; right:14px; z-index:31; background:#1d2027; color:#e6e8ee; border-color:#444; }
+  .hint { font-size:13px; padding:10px 14px; border-radius:8px; margin-top:10px; background:color-mix(in srgb, var(--err) 10%, transparent); border:1px solid color-mix(in srgb, var(--err) 35%, transparent); }
+  .hint ul { margin:6px 0; padding-left:20px; } .hint li { margin:3px 0; }
+  .hint pre { margin:4px 0; padding:6px 8px; border-radius:6px; background:#0d1014; color:#e6e8ee; overflow-x:auto; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+  .toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .toolbar .grow { flex:1; }
+  dialog { border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--fg); padding:20px; width:min(460px, 94vw); }
+  dialog::backdrop { background:rgba(0,0,0,.4); }
+  #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--fg); color:var(--bg); padding:9px 16px; border-radius:8px; font-size:14px; opacity:0; transition:.2s; pointer-events:none; z-index:20; }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<div id="overlay">Drop files or folders to upload</div>
+<header>
+  <h1>{{APP_NAME}}</h1>
+  <nav>
+    <a href="#/me" data-view="files">My files</a>
+    <a href="#/shared" data-view="shared">Shared with me <span id="sharedCount" class="tag hidden"></span></a>
+    <a href="#/serial" data-view="serial"><span id="serialLive" class="live hidden"></span>Serial <span id="liveCount" class="tag hidden"></span></a>
+    <a href="#/users" data-view="users" id="usersTab" class="hidden">Users</a>
+    <a href="#/status" data-view="status" id="statusTab" class="hidden">Status <span id="failCount" class="tag bad hidden" title="failed logins in the last 24 h"></span></a>
+  </nav>
+  <span class="who" id="who"></span>
+  <button id="pwBtn">Change password</button>
+  <form method="post" action="/logout" style="margin:0"><button>Log out</button></form>
+</header>
+
+<main>
+  <!-- ============ files ============ -->
+  <div id="view-files" class="hidden" style="display:grid;gap:20px">
+    <section id="dropSection">
+      <div id="drop">
+        <strong>Drag &amp; drop files or folders here</strong>
+        or click to choose — uploads go into <b id="dropTarget">My files</b>
+        <input type="file" id="picker" multiple hidden>
+      </div>
+      <div id="queue"></div>
+    </section>
+    <section>
+      <div class="row spread" style="margin-bottom:8px">
+        <div class="crumbs" id="crumbs"></div>
+        <div class="row">
+          <span id="roTag" class="tag grey hidden">read-only</span>
+          <input type="text" id="filter" placeholder="Filter…">
+          <button id="mkdirBtn">New folder</button>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Name</th><th style="text-align:right">Size</th><th style="text-align:right">Modified</th><th></th></tr></thead>
+        <tbody id="files"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <!-- ============ shared with me ============ -->
+  <section id="view-shared" class="hidden">
+    <h2>Shared with me</h2>
+    <table>
+      <thead><tr><th>Name</th><th>From</th><th>Access</th><th></th></tr></thead>
+      <tbody id="sharedList"></tbody>
+    </table>
+  </section>
+
+  <!-- ============ serial ============ -->
+  <div id="view-serial" class="hidden" style="display:grid;gap:20px">
+    <section>
+      <h2>My serial port</h2>
+      <div id="noSerial" class="warn hidden">This browser can't attach serial ports (needs Chrome or Edge, over HTTPS or localhost). You can still watch and type into ports other users share below.</div>
+      <div id="ownCtl">
+        <div class="toolbar">
+          <input type="text" id="serLabel" placeholder="label, e.g. ESP32 board" maxlength="40" style="width:190px">
+          <button class="primary" id="serChoose">Choose port…</button>
+          <span id="serPortCtl" class="toolbar hidden">
+            <select id="serBaud" title="Baud rate"></select>
+            <button id="serOpen">Open</button>
+            <label class="chk" title="If the device is unplugged or resets, reopen it when it comes back. Also re-attaches this port after reloading the page."><input type="checkbox" id="serAuto"> auto-reconnect</label>
+            <span class="who" id="serStatus"></span>
+          </span>
+          <span class="grow"></span>
+          <span id="serShareCtl" class="toolbar hidden">
+            <span class="who" id="serShareSummary">Private – only you can see it</span>
+            <button id="serShareBtn">Share…</button>
+          </span>
+        </div>
+        <div id="openHint" class="hint hidden"></div>
+        <div id="myPort" class="hidden">
+          <div id="myTerm" class="term"></div>
+          <div class="toolbar" style="margin-top:8px">
+            <label class="chk">Enter sends <select id="myEol"><option value="cr">CR</option><option value="lf">LF</option><option value="crlf">CRLF</option></select></label>
+            <span class="who" id="myViewers"></span>
+            <span class="grow"></span>
+            <button data-max="#myTerm" title="Fill the window (Esc to restore)">⤢ Maximize</button>
+            <button id="mySave">Save log</button>
+            <button id="myClear">Clear</button>
+            <button id="serDetach" class="danger">Detach port</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Ports shared with you</h2>
+      <table><tbody id="streams"></tbody></table>
+      <div id="viewer" class="hidden" style="margin-top:14px">
+        <div class="toolbar">
+          <strong id="viewTitle"></strong>
+          <span class="who" id="viewStatus"></span>
+          <span class="grow"></span>
+          <span id="viewCtl" class="toolbar hidden">
+            <select id="viewBaud" title="Baud rate"></select>
+            <button id="viewOpen">Open</button>
+          </span>
+        </div>
+        <div id="viewTerm" class="term"></div>
+        <div class="toolbar" style="margin-top:8px">
+          <label class="chk" id="viewEolWrap">Enter sends <select id="viewEol"><option value="cr">CR</option><option value="lf">LF</option><option value="crlf">CRLF</option></select></label>
+          <span class="grow"></span>
+          <button data-max="#viewTerm" title="Fill the window (Esc to restore)">⤢ Maximize</button>
+          <button id="viewSave">Save log</button>
+          <button id="viewClear">Clear</button>
+          <button id="viewClose">Stop watching</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============ users (admin) ============ -->
+  <section id="view-users" class="hidden">
+    <h2>User manager</h2>
+    <form id="newUser" class="row" style="margin-bottom:14px">
+      <input type="text" name="username" placeholder="username" required>
+      <input type="password" name="password" placeholder="password (min 6)" required minlength="6">
+      <label class="chk"><input type="checkbox" name="admin"> admin</label>
+      <button class="primary">Add user</button>
+    </form>
+    <table>
+      <thead><tr><th>User</th><th></th><th></th></tr></thead>
+      <tbody id="users"></tbody>
+    </table>
+
+    <h2 style="margin-top:28px">Invite codes</h2>
+    <p class="who" style="margin-top:-6px">Anyone with a valid code can create a normal (non-admin) account at the sign-up page. Send them the link, or the code plus the address.</p>
+    <form id="newInvite" class="row" style="margin-bottom:14px">
+      <input type="text" name="note" placeholder="note, e.g. for Sam" maxlength="80">
+      <label class="chk">Uses <select name="uses"><option>1</option><option>2</option><option>5</option><option>10</option><option>25</option></select></label>
+      <label class="chk">Expires <select name="days"><option value="1">in 1 day</option><option value="7" selected>in 7 days</option><option value="30">in 30 days</option><option value="0">never</option></select></label>
+      <button class="primary">Create invite</button>
+    </form>
+    <table>
+      <thead><tr><th>Code</th><th>Note</th><th>Used</th><th>Expires</th><th></th></tr></thead>
+      <tbody id="invites"></tbody>
+    </table>
+  </section>
+  <!-- ============ status (admin) ============ -->
+  <section id="view-status" class="hidden">
+    <div class="row spread"><h2 style="margin:0">Status</h2><span class="who" id="stUpdated"></span></div>
+    <div class="cards" id="stCards" style="margin-top:12px"></div>
+    <h2>Logged in</h2>
+    <table><thead><tr><th>User</th><th>IP</th><th>Browser</th><th>Logged in</th><th>Last active</th><th></th></tr></thead><tbody id="stSessions"></tbody></table>
+    <h2>Live connections</h2>
+    <table><thead><tr><th>What</th><th>User</th><th>IP</th><th>Details</th><th>Since</th></tr></thead><tbody id="stConns"></tbody></table>
+    <h2>IP addresses</h2>
+    <p class="who" style="margin-top:-6px">Every address that has reached the server since it started (most recent first). <i>tunnel</i> = via Cloudflare, <i>direct</i> = straight to port 8090 (LAN).</p>
+    <table><thead><tr><th>IP</th><th>Via</th><th>Accounts</th><th class="num">Requests</th><th class="num">Logins ok / failed</th><th>First seen</th><th>Last seen</th></tr></thead><tbody id="stIps"></tbody></table>
+    <h2>Login attempts</h2>
+    <p class="who" style="margin-top:-6px">Logins and invite sign-ups since the server started. Failed ones are also in the service log (<code>journalctl -u debugshare</code>).</p>
+    <label class="chk" style="margin-bottom:6px"><input type="checkbox" id="stFailOnly"> failed only</label>
+    <table><thead><tr><th>Time</th><th>Result</th><th>Type</th><th>Username</th><th>IP</th></tr></thead><tbody id="stLogins"></tbody></table>
+  </section>
+</main>
+
+<dialog id="shareDlg">
+  <h2 style="margin-bottom:4px">Share “<span id="shareName"></span>”</h2>
+  <p class="who" style="margin-top:0" id="shareHint"></p>
+  <table><tbody id="shareRows"></tbody></table>
+  <div class="row" style="justify-content:flex-end;margin-top:16px">
+    <button id="shareCancel">Cancel</button>
+    <button class="primary" id="shareSave">Save</button>
+  </div>
+</dialog>
+
+<div id="toast"></div>
+<button id="termRestore" class="hidden" title="Restore (Esc)">⤡ Restore</button>
+
+<script src="/static/xterm.js"></script>
+<script src="/static/addon-fit.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+let me = null;
+
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2800); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fmtSize(n) { const u = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + ' ' + u[i]; }
+function fmtDate(s) { return s ? new Date(s * 1000).toLocaleString() : ''; }
+const joinPath = (...p) => p.filter(Boolean).join('/');
+const encPath = p => p.split('/').map(encodeURIComponent).join('/');
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: body ? {'Content-Type':'application/json'} : {}, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { location.href = '/login'; throw new Error('not logged in'); }
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
+  return r.status === 204 || r.status === 201 ? null : r.json();
+}
+
+// ================= routing =================
+// #/me/<dir>   #/s/<shareId>/<dir>   #/shared   #/serial   #/users
+let cur = { view: 'files', root: 'me', dir: '', write: true };
+function parseHash() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const v = parts[0] || 'me';
+  if (v === 'me') return { view: 'files', root: 'me', dir: parts.slice(1).join('/') };
+  if (v === 's' && parts[1]) return { view: 'files', root: parts[1], dir: parts.slice(2).join('/') };
+  if (['shared', 'serial', 'users', 'status'].includes(v)) return { view: v };
+  return { view: 'files', root: 'me', dir: '' };
+}
+function hrefFor(root, dir) { return '#/' + (root === 'me' ? 'me' : 's/' + encodeURIComponent(root)) + (dir ? '/' + encPath(dir) : ''); }
+function showView() {
+  const r = parseHash();
+  cur.view = r.view;
+  document.body.dataset.view = r.view;
+  if (r.view !== 'serial') restoreTerm();
+  for (const v of ['files', 'shared', 'serial', 'users', 'status']) $('#view-' + v).classList.toggle('hidden', v !== r.view);
+  const tab = r.view === 'files' && r.root !== 'me' ? 'shared' : r.view;
+  document.querySelectorAll('header nav a').forEach(a => a.classList.toggle('on', a.dataset.view === tab));
+  if (r.view === 'files') { cur.root = r.root; cur.dir = r.dir; loadFiles(); }
+  if (r.view === 'shared') loadShared();
+  if (r.view === 'serial') { loadStreams(); setTimeout(fitAll, 0); }
+  if (r.view === 'users') loadUsers();
+  if (r.view === 'status') loadStatus();
+}
+window.addEventListener('hashchange', showView);
+
+// ================= files =================
+let entries = [], sharedItems = [];
+async function loadFiles() {
+  const { root, dir } = cur;
+  let res;
+  try { res = await api('GET', `/api/files?root=${encodeURIComponent(root)}&dir=${encodeURIComponent(dir)}`); }
+  catch (e) { toast(e.message); if (root !== 'me' || dir) location.hash = '#/me'; return; }
+  if (cur.root !== root || cur.dir !== dir) return; // navigated away meanwhile
+  entries = res.entries; cur.write = res.write;
+  if (root !== 'me' && !sharedItems.some(s => s.id === root)) await loadShared(true);
+  renderCrumbs(); renderFiles();
+  $('#dropSection').classList.toggle('hidden', !cur.write);
+  $('#mkdirBtn').classList.toggle('hidden', !cur.write);
+  $('#roTag').classList.toggle('hidden', cur.write);
+}
+function renderCrumbs() {
+  const parts = cur.dir ? cur.dir.split('/') : [];
+  let html, base;
+  if (cur.root === 'me') { html = `<a href="#/me">My files</a>`; base = 'My files'; }
+  else {
+    const s = sharedItems.find(x => x.id === cur.root);
+    const nm = s ? `${s.owner}: ${s.name}` : 'shared folder';
+    html = `<a href="#/shared">Shared with me</a><span class="sep">/</span><a href="${hrefFor(cur.root, '')}">${esc(nm)}</a>`;
+    base = nm;
+  }
+  parts.forEach((p, i) => { html += `<span class="sep">/</span><a href="${hrefFor(cur.root, parts.slice(0, i + 1).join('/'))}">${esc(p)}</a>`; });
+  $('#crumbs').innerHTML = html;
+  $('#dropTarget').textContent = [base, ...parts].join(' / ');
+}
+function renderFiles() {
+  const q = $('#filter').value.toLowerCase();
+  const list = entries.filter(f => f.name.toLowerCase().includes(q));
+  const mine = cur.root === 'me';
+  $('#files').innerHTML = list.length ? list.map(f => {
+    const path = joinPath(cur.dir, f.name);
+    const link = f.dir ? hrefFor(cur.root, path) : `/files/${encodeURIComponent(cur.root)}/${encPath(path)}`;
+    const shared = f.shared_with.length ? ` <span class="tag" title="Shared with ${esc(f.shared_with.join(', '))}">shared · ${f.shared_with.length}</span>` : '';
+    return `<tr>
+      <td><span class="ico">${f.dir ? '📁' : '📄'}</span><a href="${link}">${esc(f.name)}</a>${shared}</td>
+      <td class="num">${f.dir ? '' : fmtSize(f.size)}</td>
+      <td class="num">${fmtDate(f.modified)}</td>
+      <td class="act">
+        ${mine ? `<button data-act="share" data-path="${esc(path)}" data-dir="${f.dir}">Share</button>` : ''}
+        ${cur.write ? `<button class="danger" data-act="del" data-path="${esc(path)}" data-dir="${f.dir}">Delete</button>` : ''}
+      </td></tr>`;
+  }).join('') : `<tr><td colspan="4" class="empty">${entries.length ? 'No matches' : (cur.write ? 'Empty folder – drop some files above' : 'Empty folder')}</td></tr>`;
+}
+$('#filter').addEventListener('input', renderFiles);
+$('#files').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const { act, path } = b.dataset, isDir = b.dataset.dir === 'true';
+  if (act === 'share') return openShare(path, isDir);
+  if (act === 'del') {
+    if (!confirm(isDir ? `Delete folder "${path}" and everything in it?` : `Delete "${path}"?`)) return;
+    try { await api('DELETE', `/api/files?root=${encodeURIComponent(cur.root)}&path=${encodeURIComponent(path)}`); toast('Deleted'); loadFiles(); }
+    catch (err) { toast(err.message); }
+  }
+});
+$('#mkdirBtn').addEventListener('click', async () => {
+  const name = prompt('New folder name:'); if (!name || !name.trim()) return;
+  try { await api('POST', '/api/folders', { root: cur.root, path: joinPath(cur.dir, name.trim()) }); loadFiles(); }
+  catch (err) { toast(err.message); }
+});
+
+// ================= upload (drag & drop + picker) =================
+const queue = [];
+let busy = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function enqueue(items) {
+  for (const it of items) {
+    const el = document.createElement('div');
+    el.className = 'job';
+    el.innerHTML = `<span>${esc(joinPath(it.dir, it.file.name))}</span><span><span class="pct">queued</span> <button class="cancel" title="Cancel" style="padding:0 6px">✕</button></span><div class="bar"><div></div></div>`;
+    const job = { ...it, el, cancelled: false, xhr: null };
+    el.querySelector('.cancel').onclick = () => { job.cancelled = true; job.xhr?.abort(); if (!job.started) { queue.splice(queue.indexOf(job), 1); el.remove(); } };
+    $('#queue').prepend(el);
+    queue.push(job);
+  }
+  pump();
+}
+async function pump() {
+  if (busy || !queue.length) return;
+  busy = true;
+  const job = queue.shift();
+  job.started = true;
+  const { el } = job;
+  const pct = el.querySelector('.pct');
+  try {
+    await uploadChunked(job);
+    el.classList.add('done'); el.querySelector('.bar div').style.width = '100%'; pct.textContent = 'done';
+    el.querySelector('.cancel').remove();
+    setTimeout(() => el.remove(), 4000);
+  } catch (e) {
+    if (job.cancelled) { el.remove(); }
+    else { el.classList.add('fail'); pct.textContent = e.message || 'failed'; el.querySelector('.cancel').textContent = '✕'; el.querySelector('.cancel').onclick = () => el.remove(); }
+  }
+  busy = false;
+  if (cur.view === 'files' && cur.root === job.root) loadFiles();
+  pump();
+}
+
+// Upload in pieces (each well under Cloudflare's 100 MB request cap); retries and resumes.
+async function uploadChunked(job) {
+  const { file, root, dir, el } = job;
+  const pct = el.querySelector('.pct'), bar = el.querySelector('.bar div');
+  const show = done => {
+    const p = file.size ? Math.floor(done / file.size * 100) : 100;
+    bar.style.width = p + '%';
+    pct.textContent = file.size > 50 * 1024 * 1024 ? `${p}% · ${fmtSize(done)} / ${fmtSize(file.size)}` : p + '%';
+  };
+  const { id, chunk } = await api('POST', '/api/upload/start', { root, dir, name: file.name, size: file.size });
+  let offset = 0, tries = 0;
+  try {
+    while (offset < file.size) {
+      if (job.cancelled) throw new Error('cancelled');
+      const end = Math.min(offset + chunk, file.size);
+      try {
+        offset = await putChunk(job, id, offset, file.slice(offset, end), n => show(offset + n));
+        tries = 0;
+      } catch (e) {
+        if (job.cancelled) throw e;
+        if (e.received != null) { offset = e.received; continue; } // server tells us where to resume
+        if (e.fatal || ++tries > 8) throw e;
+        pct.textContent = `connection problem – retrying (${tries}/8)…`;
+        await sleep(Math.min(30000, 1000 * 2 ** tries));
+      }
+      show(offset);
+    }
+    for (let i = 0; ; i++) { // finishing is cheap; retry it too
+      try { return await api('POST', `/api/upload/${id}/finish`); }
+      catch (e) { if (i >= 4 || /incomplete|not found|read-only/.test(e.message)) throw e; await sleep(1000 * 2 ** i); }
+    }
+  } catch (e) {
+    fetch(`/api/upload/${id}`, { method: 'DELETE' }).catch(() => {});
+    throw e;
+  }
+}
+function putChunk(job, id, offset, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = job.xhr = new XMLHttpRequest();
+    xhr.open('PUT', `/api/upload/${id}?offset=${offset}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = e => onProgress(e.loaded);
+    xhr.onload = () => {
+      let body = {}; try { body = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status === 200) return resolve(body.received);
+      if (xhr.status === 401) { location.href = '/login'; return; }
+      const err = new Error(body.error || `HTTP ${xhr.status}`);
+      if (xhr.status === 409 && body.received != null) err.received = body.received;
+      else if (xhr.status < 500 && xhr.status !== 408 && xhr.status !== 429) err.fatal = true;
+      reject(err);
+    };
+    xhr.onerror = () => reject(new Error('network error'));
+    xhr.onabort = () => reject(new Error('cancelled'));
+    xhr.ontimeout = () => reject(new Error('timeout'));
+    xhr.send(blob);
+  });
+}
+window.addEventListener('beforeunload', e => { if (busy || queue.length || port) { e.preventDefault(); e.returnValue = ''; } });
+
+const drop = $('#drop'), picker = $('#picker');
+drop.addEventListener('click', () => picker.click());
+picker.addEventListener('change', () => { enqueue([...picker.files].map(file => ({ file, root: cur.root, dir: cur.dir }))); picker.value = ''; });
+
+// Walk dropped folders so their structure is kept.
+async function collect(entry, dir, out, root) {
+  if (entry.isFile) {
+    out.push({ file: await new Promise((res, rej) => entry.file(res, rej)), root, dir });
+  } else if (entry.isDirectory) {
+    const sub = joinPath(dir, entry.name);
+    await api('POST', '/api/folders', { root, path: sub }).catch(() => {}); // keeps empty folders too
+    const reader = entry.createReader();
+    for (;;) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const e of batch) await collect(e, sub, out, root);
+    }
+  }
+}
+let dragDepth = 0;
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+const canDrop = () => parseHash().view === 'files' && cur.write;
+window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); if (!canDrop()) return; dragDepth++; document.body.classList.add('dragging'); });
+window.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = canDrop() ? 'copy' : 'none'; });
+window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+window.addEventListener('drop', async e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging');
+  if (!canDrop()) return toast(parseHash().view === 'files' ? 'This folder is read-only' : 'Open a folder in My files to upload');
+  const { root, dir } = cur;
+  const dropped = [...(e.dataTransfer.items || [])].map(i => i.webkitGetAsEntry?.()).filter(Boolean); // grab before any await
+  if (!dropped.length) return enqueue([...e.dataTransfer.files].map(file => ({ file, root, dir })));
+  const out = [];
+  for (const en of dropped) { try { await collect(en, dir, out, root); } catch { toast('Could not read ' + en.name); } }
+  if (out.length) enqueue(out); else loadFiles();
+});
+
+// ================= sharing =================
+// Generic "share with users" dialog: one row per user, each with an access level.
+let dlgOnSave = null;
+function shareDialog({ title, hint, people, levels, current, onSave }) {
+  $('#shareName').textContent = title;
+  $('#shareHint').textContent = hint;
+  $('#shareRows').innerHTML = people.length ? people.map(u => `<tr><td>${esc(u)}</td><td style="text-align:right"><select data-user="${esc(u)}">
+      ${levels.map(([v, l]) => `<option value="${v}" ${(current[u] || 'none') === v ? 'selected' : ''}>${l}</option>`).join('')}
+    </select></td></tr>`).join('') : '<tr><td class="empty">There are no other users yet</td></tr>';
+  dlgOnSave = onSave;
+  $('#shareDlg').showModal();
+}
+$('#shareCancel').addEventListener('click', () => $('#shareDlg').close());
+$('#shareSave').addEventListener('click', async () => {
+  const want = Object.fromEntries([...document.querySelectorAll('#shareRows select')].map(sel => [sel.dataset.user, sel.value]));
+  try { await dlgOnSave(want); $('#shareDlg').close(); } catch (e) { toast(e.message); }
+});
+
+async function openShare(path, isDir) {
+  let people, mine;
+  try { [people, mine] = await Promise.all([api('GET', '/api/people'), api('GET', '/api/shares')]); } catch (e) { return toast(e.message); }
+  const existing = Object.fromEntries(mine.filter(s => s.path === path).map(s => [s.user, s]));
+  shareDialog({
+    title: path.split('/').pop(),
+    hint: isDir ? 'Choose who can see this folder. "Can edit" lets them upload, create folders and delete inside it.' : 'Choose who can download this file.',
+    people,
+    levels: [['none', 'Not shared'], ['view', 'Can view'], ...(isDir ? [['edit', 'Can edit']] : [])],
+    current: Object.fromEntries(Object.entries(existing).map(([u, s]) => [u, s.write ? 'edit' : 'view'])),
+    onSave: async want => {
+      for (const [user, lvl] of Object.entries(want)) {
+        const had = existing[user];
+        if (lvl === 'none' && had) await api('DELETE', '/api/shares/' + had.id);
+        if (lvl !== 'none' && (!had || had.write !== (lvl === 'edit'))) await api('POST', '/api/shares', { path, user, write: lvl === 'edit' });
+      }
+      toast('Sharing updated'); loadFiles();
+    },
+  });
+}
+
+async function loadShared(quiet) {
+  try { sharedItems = await api('GET', '/api/shared-with-me'); } catch { return; }
+  $('#sharedCount').textContent = sharedItems.length;
+  $('#sharedCount').classList.toggle('hidden', !sharedItems.length);
+  if (quiet) return;
+  $('#sharedList').innerHTML = sharedItems.length ? sharedItems.map(s => `<tr>
+      <td><span class="ico">${s.dir ? '📁' : '📄'}</span><a href="${s.dir ? hrefFor(s.id, '') : '/files/' + encodeURIComponent(s.id)}">${esc(s.name)}</a></td>
+      <td>${esc(s.owner)}</td>
+      <td>${s.write ? '<span class="tag">can edit</span>' : '<span class="tag grey">view only</span>'}</td>
+      <td class="act"><button data-rm="${esc(s.id)}" title="Remove from my list">Remove</button></td>
+    </tr>`).join('') : '<tr><td colspan="4" class="empty">Nothing has been shared with you yet</td></tr>';
+}
+$('#sharedList').addEventListener('click', async e => {
+  const id = e.target.dataset.rm; if (!id) return;
+  if (!confirm('Remove this from your list? The owner would have to share it again.')) return;
+  try { await api('DELETE', '/api/shares/' + id); loadShared(); } catch (err) { toast(err.message); }
+});
+
+// ================= password =================
+$('#pwBtn').addEventListener('click', async () => {
+  const current = prompt('Current password:'); if (current == null) return;
+  const next = prompt('New password (min 6 characters):'); if (next == null) return;
+  try { await api('POST', '/api/me/password', { current, new: next }); toast('Password changed'); } catch (err) { toast(err.message); }
+});
+
+// ================= admin: user manager =================
+async function loadUsers() {
+  if (!me?.admin) return;
+  const users = await api('GET', '/api/users');
+  $('#users').innerHTML = users.map(u => {
+    const self = u.username === me.username;
+    return `<tr>
+      <td>${esc(u.username)} ${self ? '<span class="who">(you)</span>' : ''}</td>
+      <td>${u.admin ? '<span class="tag">admin</span>' : ''}</td>
+      <td class="act">
+        <button data-act="pw" data-u="${esc(u.username)}">Reset password</button>
+        ${self ? '' : `<button data-act="admin" data-u="${esc(u.username)}" data-v="${!u.admin}">${u.admin ? 'Revoke admin' : 'Make admin'}</button>
+        <button class="danger" data-act="del" data-u="${esc(u.username)}">Delete</button>`}
+      </td></tr>`;
+  }).join('');
+  loadInvites();
+}
+$('#users').addEventListener('click', async e => {
+  const { act, u, v } = e.target.dataset; if (!act) return;
+  const url = '/api/users/' + encodeURIComponent(u);
+  try {
+    if (act === 'pw') { const p = prompt(`New password for ${u} (min 6):`); if (p == null) return; await api('PUT', url, { password: p }); toast('Password reset'); }
+    if (act === 'admin') { await api('PUT', url, { admin: v === 'true' }); toast('Updated'); }
+    if (act === 'del') { if (!confirm(`Delete user "${u}"? Their files are deleted too.`)) return; await api('DELETE', url); toast('User deleted'); }
+    loadUsers();
+  } catch (err) { toast(err.message); }
+});
+// ---- invites ----
+// The code goes in the #fragment: browsers never send it to the server, proxies or Cloudflare,
+// so it can't end up in access logs or Referer headers.
+const inviteLink = code => `${location.origin}/signup#code=${encodeURIComponent(code)}`;
+async function copyText(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
+  catch { prompt(`Copy this ${what.toLowerCase()}:`, text); } // clipboard API needs HTTPS
+}
+async function loadInvites() {
+  const list = await api('GET', '/api/invites');
+  $('#invites').innerHTML = list.length ? list.map(i => {
+    const active = i.status === 'active';
+    return `<tr style="${active ? '' : 'opacity:.55'}">
+      <td><code style="font-size:14px;letter-spacing:.05em">${esc(i.code)}</code> ${active ? '' : `<span class="tag grey">${i.status}</span>`}</td>
+      <td>${esc(i.note)}</td>
+      <td class="who">${i.used_by.length} / ${i.max_uses}${i.used_by.length ? ' · ' + esc(i.used_by.join(', ')) : ''}</td>
+      <td class="who">${i.expires ? fmtDate(i.expires) : 'never'}</td>
+      <td class="act">
+        ${active ? `<button data-inv="link" data-code="${esc(i.code)}">Copy link</button><button data-inv="code" data-code="${esc(i.code)}">Copy code</button>` : ''}
+        <button class="danger" data-inv="del" data-code="${esc(i.code)}">${active ? 'Revoke' : 'Remove'}</button>
+      </td></tr>`;
+  }).join('') : '<tr><td colspan="5" class="empty">No invite codes yet</td></tr>';
+}
+$('#invites').addEventListener('click', async e => {
+  const { inv, code } = e.target.dataset; if (!inv) return;
+  if (inv === 'link') return copyText(inviteLink(code), 'Link');
+  if (inv === 'code') return copyText(code, 'Code');
+  if (inv === 'del') {
+    try { await api('DELETE', '/api/invites/' + encodeURIComponent(code)); loadInvites(); } catch (err) { toast(err.message); }
+  }
+});
+$('#newInvite').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    const i = await api('POST', '/api/invites', { note: f.note.value.trim(), uses: +f.uses.value, days: +f.days.value });
+    f.note.value = '';
+    await loadInvites();
+    copyText(inviteLink(i.code), 'Invite link');
+  } catch (err) { toast(err.message); }
+});
+
+$('#newUser').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api('POST', '/api/users', { username: f.username.value.trim(), password: f.password.value, admin: f.admin.checked });
+    f.reset(); toast('User added'); loadUsers();
+  } catch (err) { toast(err.message); }
+});
+
+// ================= serial terminal =================
+const BAUDS = [300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 74880, 115200, 230400, 250000, 460800, 500000, 921600, 1000000, 1500000, 2000000, 3000000];
+for (const id of ['#serBaud', '#viewBaud']) $(id).innerHTML = BAUDS.map(b => `<option ${b === 115200 ? 'selected' : ''}>${b}</option>`).join('');
+const EOL = { cr: '\r', lf: '\n', crlf: '\r\n' };
+const enc = new TextEncoder();
+const wsBase = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
+const LOG_CAP = 50 * 1024 * 1024; // full session log kept for "Save log"
+const terms = [];
+let lastTerm = null; // the terminal that last had the keyboard
+// Coming back to the window/tab: give the keyboard back to the terminal you were typing in.
+function refocusTerm() {
+  if (cur.view !== 'serial' || !lastTerm || !lastTerm.el.getClientRects().length) return;
+  const a = document.activeElement;
+  if (!a || a === document.body || a === lastTerm.term.textarea) { lastTerm.term.blur(); lastTerm.term.focus(); }
+}
+window.addEventListener('focus', () => setTimeout(refocusTerm, 0));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { fitAll(); setTimeout(refocusTerm, 0); } });
+function fitAll() { terms.forEach(t => t.fit()); }
+
+function makeTerm(el, nameFn, onInput, eolSel) {
+  const term = new Terminal({ cursorBlink: true, convertEol: true, fontSize: 13, scrollback: 20000,
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', theme: { background: '#0d1014' } });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(el);
+  new ResizeObserver(() => { if (el.getClientRects().length) try { fit.fit(); } catch {} }).observe(el);
+  term.onData(d => onInput(d.replace(/\r/g, EOL[$(eolSel).value])));
+  let dec = new TextDecoder(), log = [], logLen = 0;
+  const addLog = txt => { if (!txt) return; log.push(txt); logLen += txt.length; while (logLen > LOG_CAP && log.length > 1) logLen -= log.shift().length; };
+  const t = {
+    term, el,
+    fit() { if (el.getClientRects().length) try { fit.fit(); } catch {} },
+    write(bytes) { term.write(bytes); addLog(dec.decode(bytes, { stream: true }).replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\r/g, '')); },
+    note(msg) { term.write(`\r\n\x1b[2m[${msg}]\x1b[0m\r\n`); addLog(`\n[${msg}]\n`); },
+    reset() { term.reset(); dec = new TextDecoder(); log = []; logLen = 0; },
+    setInput(on) { term.options.disableStdin = !on; term.options.cursorBlink = on; },
+    save() {
+      if (!logLen) return toast('Nothing to save yet');
+      const d = new Date(), p = n => String(n).padStart(2, '0');
+      const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+      const base = (nameFn() || 'serial').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'serial';
+      const url = URL.createObjectURL(new Blob(log, { type: 'text/plain' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: `${base}-${stamp}.log` });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    },
+  };
+  term.textarea?.addEventListener('focus', () => { lastTerm = t; });
+  terms.push(t);
+  return t;
+}
+
+// ---- maximize a terminal to the whole window ----
+let maxed = null;
+function maximizeTerm(sel) {
+  restoreTerm();
+  maxed = $(sel); maxed.classList.add('max');
+  $('#termRestore').classList.remove('hidden');
+  const t = terms.find(t => t.el === maxed);
+  setTimeout(() => { t?.fit(); t?.term.focus(); }, 0);
+}
+function restoreTerm() {
+  if (!maxed) return;
+  const el = maxed; maxed = null;
+  el.classList.remove('max');
+  $('#termRestore').classList.add('hidden');
+  setTimeout(() => terms.find(t => t.el === el)?.fit(), 0);
+}
+document.querySelectorAll('[data-max]').forEach(b => b.addEventListener('click', () => maximizeTerm(b.dataset.max)));
+$('#termRestore').addEventListener('click', restoreTerm);
+// Capture phase so Esc restores before xterm sends it to the device.
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && maxed) { e.preventDefault(); e.stopPropagation(); restoreTerm(); } }, true);
+window.addEventListener('resize', fitAll);
+
+// ---- my port (owner side) ----
+let pubReconnecting = false;
+let port = null, reader = null, readDone = null, isOpen = false, pubWs = null, writeChain = Promise.resolve();
+const myTerm = makeTerm($('#myTerm'), () => $('#serLabel').value.trim(), d => writePort(enc.encode(d)), '#myEol');
+$('#mySave').addEventListener('click', () => myTerm.save());
+$('#myEol').addEventListener('change', () => rememberPort());
+$('#myClear').addEventListener('click', () => myTerm.reset());
+if (!('serial' in navigator)) { $('#noSerial').classList.remove('hidden'); $('#ownCtl').classList.add('hidden'); }
+
+function serialUi() {
+  const chosen = !!port;
+  $('#serChoose').classList.toggle('hidden', chosen);
+  $('#serLabel').disabled = chosen;
+  for (const id of ['#serPortCtl', '#serShareCtl', '#myPort']) $(id).classList.toggle('hidden', !chosen);
+  $('#serOpen').textContent = isOpen ? 'Close' : 'Open';
+  $('#serOpen').classList.toggle('hidden', !!waitingFor);
+  $('#serOpen').classList.toggle('primary', !isOpen);
+  $('#serStatus').innerHTML = !chosen ? '' : waitingFor ? '<span class="live off"></span>waiting for device…'
+    : `<span class="live ${isOpen ? '' : 'off'}"></span>${isOpen ? 'open' : 'closed'}`;
+  $('#serialLive').classList.toggle('hidden', !isOpen);
+  myTerm.setInput(isOpen);
+  if (chosen) setTimeout(() => myTerm.fit(), 0);
+}
+
+$('#serChoose').addEventListener('click', async () => {
+  let p;
+  try { p = await navigator.serial.requestPort(); } catch { return; } // picker cancelled
+  attach(p, true);
+});
+function attach(p, fresh) {
+  port = p; waitingFor = null;
+  if (fresh) myTerm.reset();
+  connectPublisher();
+  serialUi();
+  rememberPort();
+  return openPort();
+}
+$('#serOpen').addEventListener('click', () => isOpen ? closePort() : openPort());
+$('#serBaud').addEventListener('change', () => setBaud(+$('#serBaud').value));
+$('#serDetach').addEventListener('click', detachPort);
+// Who this port is shared with: user -> 'watch' | 'control'. Kept across re-attaching.
+let serialShare = {};
+$('#serShareBtn').addEventListener('click', async () => {
+  let people;
+  try { people = await api('GET', '/api/people'); } catch (e) { return toast(e.message); }
+  shareDialog({
+    title: $('#serLabel').value.trim() || 'Serial port',
+    hint: 'Only the people you pick can see this port. "Can type & control" also lets them type into the device and open, close or change the baud rate.',
+    people,
+    levels: [['none', 'Not shared'], ['watch', 'Can watch'], ['control', 'Can type & control']],
+    current: serialShare,
+    onSave: async want => {
+      serialShare = Object.fromEntries(Object.entries(want).filter(([, v]) => v !== 'none'));
+      shareSummary(); sendPerm(); rememberPort();
+    },
+  });
+});
+function shareSummary() {
+  const e = Object.entries(serialShare);
+  $('#serShareSummary').textContent = e.length
+    ? 'Shared with ' + e.map(([u, v]) => v === 'control' ? `${u} (control)` : u).join(', ')
+    : 'Private – only you can see it';
+}
+
+// Shown when port.open() fails: the browser only says "Failed to open serial port",
+// which is almost always permissions or another program holding the port.
+function showOpenHint(e) {
+  const h = $('#openHint');
+  if (e.name === 'InvalidStateError') { h.classList.add('hidden'); return; } // already open
+  const info = port?.getInfo?.() || {};
+  const vid = info.usbVendorId != null ? info.usbVendorId.toString(16).padStart(4, '0') : null;
+  const ua = navigator.userAgent;
+  const pre = t => `<pre>${esc(t)}</pre>`;
+  let tips;
+  if (/Windows/.test(ua)) {
+    tips = `<li><b>Another program has the port open</b> (Arduino IDE / PlatformIO serial monitor, PuTTY, another browser tab). Close it and click <i>Open</i> again.</li>
+      <li>Check the driver in Device Manager → Ports (COM &amp; LPT); CH340/CP210x adapters may need the vendor driver.</li>`;
+  } else if (/Mac/.test(ua)) {
+    tips = `<li><b>Another program has the port open</b> (Arduino IDE / PlatformIO serial monitor, <code>screen</code>, another browser tab). Close it and click <i>Open</i> again.</li>
+      <li>Find what holds it:${pre('lsof | grep -i usbserial')}</li>`;
+  } else {
+    const rule = `SUBSYSTEM=="tty", ATTRS{idVendor}=="${vid || 'XXXX'}", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"`;
+    tips = `<li><b>No permission</b> — serial devices are usually <code>root:dialout</code>. Fix it without logging out (gives the desktop user access on plug-in and keeps ModemManager off the device):
+        ${pre(`echo '${rule}' | sudo tee /etc/udev/rules.d/70-serial-uaccess.rules\nsudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=tty --action=add`)}
+        ${vid ? `(<code>${vid}</code> is this adapter's USB vendor ID.)` : 'Replace XXXX with the adapter’s vendor ID: <code>udevadm info -q property /dev/ttyACM0 | grep VENDOR_ID</code>'}
+        Or permanently: <code>sudo usermod -aG dialout $USER</code>, then log out and back in.</li>
+      <li><b>Another program has the port open</b> (Arduino IDE / PlatformIO monitor, <code>screen</code>, <code>minicom</code>, another tab):${pre('fuser -v /dev/ttyACM* /dev/ttyUSB*')}</li>
+      <li>Just plugged in? ModemManager may hold ACM devices for a few seconds — wait and click <i>Open</i> again.</li>`;
+  }
+  h.innerHTML = `<b>The port couldn't be opened</b> <span class="who">(${esc(e.message)})</span><ul>${tips}</ul>
+    <button id="openHintRetry" class="primary">Try again</button> <button id="openHintHide">Dismiss</button>`;
+  h.classList.remove('hidden');
+  $('#openHintRetry').onclick = () => openPort();
+  $('#openHintHide').onclick = () => h.classList.add('hidden');
+}
+
+async function openPort(quiet = false) {
+  if (!port || isOpen || waitingFor) return false;
+  const baud = +$('#serBaud').value;
+  try { await port.open({ baudRate: baud }); }
+  catch (e) {
+    if (e.name === 'InvalidStateError') { try { await port.close(); } catch {} } // half-open after a reset
+    if (!quiet) { myTerm.note('could not open port: ' + e.message); showOpenHint(e); serialUi(); }
+    return false;
+  }
+  $('#openHint').classList.add('hidden');
+  isOpen = true;
+  myTerm.note(`port open @ ${baud} baud`);
+  readDone = readLoop();
+  serialUi(); sendStatus(); rememberPort();
+  if (document.activeElement === document.body || !document.activeElement) myTerm.term.focus();
+  return true;
+}
+async function closePort(why) {
+  if (!isOpen) return;
+  isOpen = false;
+  try { await reader?.cancel(); } catch {}
+  await readDone;
+  await writeChain;
+  try { await port.close(); } catch {}
+  myTerm.note(why || 'port closed');
+  serialUi(); sendStatus();
+}
+async function setBaud(b) {
+  $('#serBaud').value = b;
+  if (isOpen) { await closePort(`switching to ${b} baud`); await openPort(); } else sendStatus();
+}
+async function detachPort() {
+  waitingFor = null;
+  localStorage.removeItem('serialPort'); // detached on purpose: don't re-attach on reload
+  await closePort();
+  pubWs?.close(); pubWs = null;
+  port = null;
+  $('#openHint').classList.add('hidden');
+  serialUi(); loadStreams();
+}
+async function readLoop() {
+  while (isOpen && port.readable) {
+    reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value?.length) { myTerm.write(value); if (pubWs?.readyState === 1) pubWs.send(value); }
+      }
+    } catch (e) { if (isOpen) myTerm.note('read error: ' + e.message); }
+    finally { reader.releaseLock(); reader = null; }
+  }
+  if (isOpen) { // ended on its own (device unplugged / fatal error)
+    isOpen = false;
+    try { await port.close(); } catch {}
+    myTerm.note('port closed (device lost?)');
+    serialUi(); sendStatus();
+    deviceGone();
+  }
+}
+function writePort(bytes) {
+  if (!isOpen || !port?.writable) return;
+  writeChain = writeChain.then(async () => {
+    if (!isOpen || !port?.writable) return;
+    const w = port.writable.getWriter();
+    try { await w.write(bytes); } catch (e) { myTerm.note('write failed: ' + e.message); } finally { w.releaseLock(); }
+  });
+}
+
+// ---- auto-reconnect ----
+// While the device is unplugged (or resetting) the port stays attached and shared, so
+// viewers stay connected; when Chrome reports it plugged back in, it's reopened.
+let waitingFor = null; // getInfo() of the device we're waiting for
+const usbInfo = p => { try { return p.getInfo() || {}; } catch { return {}; } };
+const sameDevice = (a, b) => a.usbVendorId != null && a.usbVendorId === b.usbVendorId && a.usbProductId === b.usbProductId;
+$('#serAuto').checked = localStorage.getItem('serialAuto') !== '0';
+$('#serAuto').addEventListener('change', () => {
+  localStorage.setItem('serialAuto', $('#serAuto').checked ? '1' : '0');
+  if (!$('#serAuto').checked && waitingFor) { waitingFor = null; myTerm.note('stopped waiting for the device'); serialUi(); sendStatus(); }
+});
+function deviceGone() {
+  if (!port || waitingFor || !$('#serAuto').checked) return;
+  const info = usbInfo(port);
+  if (info.usbVendorId == null) return; // not USB: can't recognise it when it comes back
+  waitingFor = info;
+  myTerm.note('waiting for the device to come back (auto-reconnect)…');
+  serialUi(); sendStatus();
+  setTimeout(findWaited, 1500); // it may not actually have gone (fatal read error only)
+}
+async function findWaited() {
+  if (!waitingFor || !navigator.serial) return;
+  const ports = await navigator.serial.getPorts();
+  const p = ports.find(p => p.connected !== false && sameDevice(usbInfo(p), waitingFor));
+  if (p) reconnect(p);
+}
+async function reconnect(p) {
+  if (!waitingFor || !port) return;
+  port = p; waitingFor = null;
+  myTerm.note('device is back – reopening');
+  serialUi(); sendStatus();
+  // A device that just enumerated can take a moment before it accepts open().
+  const info = usbInfo(p);
+  for (let i = 0; i < 6; i++) {
+    await sleep(i ? 1000 : 300);
+    if (port !== p || isOpen || waitingFor) return;
+    if (await openPort(true)) return;
+  }
+  if (port === p && !isOpen && !waitingFor) { // keep waiting for the next plug-in
+    waitingFor = info;
+    myTerm.note("couldn't reopen it yet – still waiting (unplug and replug, or click Detach)");
+    serialUi(); sendStatus();
+  }
+}
+navigator.serial?.addEventListener('disconnect', async e => {
+  if (e.target !== port && !(port && sameDevice(usbInfo(e.target), usbInfo(port)))) return;
+  if (isOpen) await closePort('device disconnected');
+  deviceGone();
+});
+navigator.serial?.addEventListener('connect', e => {
+  if (waitingFor && sameDevice(usbInfo(e.target), waitingFor)) reconnect(e.target);
+});
+// Remember the attached port (and its settings) so a reload can re-attach it without the picker.
+function rememberPort() {
+  if (!port) return;
+  const info = usbInfo(port);
+  if (info.usbVendorId == null) return;
+  localStorage.setItem('serialPort', JSON.stringify({ info, label: $('#serLabel').value, baud: +$('#serBaud').value,
+    eol: $('#myEol').value, share: serialShare }));
+}
+async function autoAttach() {
+  if (!navigator.serial || port || !$('#serAuto').checked) return;
+  let saved; try { saved = JSON.parse(localStorage.getItem('serialPort')); } catch {}
+  if (!saved?.info) return;
+  const p = (await navigator.serial.getPorts()).find(p => p.connected !== false && sameDevice(usbInfo(p), saved.info));
+  if (!p) return;
+  $('#serLabel').value = saved.label || '';
+  if (BAUDS.includes(saved.baud)) $('#serBaud').value = saved.baud;
+  if (saved.eol) $('#myEol').value = saved.eol;
+  serialShare = saved.share || {}; shareSummary();
+  myTerm.note('re-attached the port you used last time');
+  if (!await attach(p, false)) deviceGone();
+}
+
+function connectPublisher() {
+  const ws = pubWs = new WebSocket(`${wsBase}/ws/serial/publish?label=${encodeURIComponent($('#serLabel').value.trim())}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { sendPerm(); sendStatus(); };
+  ws.onmessage = e => {
+    if (typeof e.data !== 'string') return writePort(new Uint8Array(e.data)); // a viewer with control typed (server checks permission)
+    const m = JSON.parse(e.data);
+    if (m.id) { if (pubReconnecting) myTerm.note('reconnected'); pubReconnecting = false; return loadStreams(); }
+    if (!m.cmd) return;
+    if (m.cmd === 'open') openPort();
+    if (m.cmd === 'close') closePort('closed by a viewer');
+    if (m.cmd === 'baud' && BAUDS.includes(m.baud)) setBaud(m.baud);
+  };
+  ws.onclose = () => {
+    if (pubWs !== ws) return;
+    pubWs = null;
+    if (port) { if (!pubReconnecting) myTerm.note('lost connection to server – reconnecting (the port keeps working here)'); pubReconnecting = true; setTimeout(() => { if (port && !pubWs) connectPublisher(); }, 3000); }
+  };
+}
+function sendPerm() {
+  const share = Object.fromEntries(Object.entries(serialShare).map(([u, v]) => [u, v === 'control']));
+  if (pubWs?.readyState === 1) pubWs.send(JSON.stringify({ share }));
+  setTimeout(loadStreams, 200);
+}
+function sendStatus() { if (pubWs?.readyState === 1) pubWs.send(JSON.stringify({ status: { open: isOpen, baud: +$('#serBaud').value, waiting: !!waitingFor } })); }
+
+// ---- shared ports list ----
+async function loadStreams() {
+  let list;
+  try { list = await api('GET', '/api/streams'); } catch { return; }
+  const others = list.filter(s => !s.mine);
+  $('#liveCount').textContent = others.length;
+  $('#liveCount').classList.toggle('hidden', !others.length);
+  const mine = list.find(s => s.mine);
+  $('#myViewers').textContent = mine && Object.keys(mine.shared_with).length ? `${mine.viewers} watching` : '';
+  $('#streams').innerHTML = others.length ? others.map(s => `
+    <tr>
+      <td><span class="live ${s.open ? '' : 'off'}"></span>${esc(s.label)}</td>
+      <td class="who">${esc(s.owner)}</td>
+      <td class="num">${s.open ? s.baud + ' baud' : s.waiting ? 'unplugged' : 'closed'}</td>
+      <td>${s.control ? '<span class="tag">interactive</span>' : '<span class="tag grey">view only</span>'}</td>
+      <td class="num">${s.viewers} watching</td>
+      <td class="act"><button data-watch="${esc(s.id)}" data-owner="${esc(s.owner)}" data-label="${esc(s.label)}">${viewWant && viewWant.owner === s.owner && viewWant.label === s.label ? 'Watching' : 'Watch'}</button></td>
+    </tr>`).join('') : '<tr><td class="empty">No serial ports are shared with you right now</td></tr>';
+}
+setInterval(() => { loadStreams(); loadShared(parseHash().view !== 'shared'); }, 5000);
+
+// ---- viewer side ----
+let viewWs = null, viewControl = false, viewIsOpen = false;
+const viewTerm = makeTerm($('#viewTerm'), () => $('#viewTitle').textContent.replace(' — ', '-'),
+  d => { if (viewControl && viewWs?.readyState === 1) viewWs.send(enc.encode(d)); }, '#viewEol');
+$('#viewSave').addEventListener('click', () => viewTerm.save());
+$('#viewClear').addEventListener('click', () => viewTerm.reset());
+$('#streams').addEventListener('click', e => { const { watch: id, owner, label } = e.target.dataset; if (id) watch(id, owner, label); });
+$('#viewOpen').addEventListener('click', () => viewCmd({ cmd: viewIsOpen ? 'close' : 'open' }));
+$('#viewBaud').addEventListener('change', () => viewCmd({ cmd: 'baud', baud: +$('#viewBaud').value }));
+function viewCmd(c) { if (viewControl && viewWs?.readyState === 1) viewWs.send(JSON.stringify(c)); }
+
+function applyViewStatus(s) {
+  viewControl = s.control; viewIsOpen = s.open;
+  $('#viewStatus').innerHTML = `<span class="live ${s.open ? '' : 'off'}"></span>${s.open ? `open @ ${s.baud} baud` : s.waiting ? 'device unplugged – waiting for it to come back' : 'port closed'}${s.control ? '' : ' · view only'}`;
+  $('#viewCtl').classList.toggle('hidden', !s.control);
+  $('#viewEolWrap').classList.toggle('hidden', !s.control);
+  if (s.baud) $('#viewBaud').value = s.baud;
+  $('#viewOpen').textContent = s.open ? 'Close' : 'Open';
+  viewTerm.setInput(s.control && s.open);
+}
+// What we're watching: {owner, label}. If the link drops (network blip, owner's page
+// reconnecting) we look for the same owner+label again and rejoin, keeping the screen.
+let viewWant = null, rejoinTimer = null;
+function watch(id, owner, label, rejoin = false) {
+  stopWatching(rejoin);
+  if (!rejoin) viewTerm.reset();
+  viewWant = { owner, label };
+  $('#viewer').classList.remove('hidden');
+  setTimeout(() => viewTerm.fit(), 0);
+  $('#viewTitle').textContent = `${label} — ${owner}`;
+  $('#viewStatus').textContent = rejoin ? 'reconnecting…' : 'connecting…';
+  const ws = viewWs = new WebSocket(`${wsBase}/ws/serial/view/${encodeURIComponent(id)}`);
+  ws.binaryType = 'arraybuffer';
+  let ended = null;
+  ws.onmessage = e => {
+    if (typeof e.data !== 'string') return viewTerm.write(new Uint8Array(e.data));
+    const m = JSON.parse(e.data);
+    if (m.owner && rejoin) viewTerm.note('reconnected');
+    if (m.status) applyViewStatus(m.status);
+    if (m.end) ended = m.end;
+  };
+  ws.onopen = () => { if (!rejoin || document.activeElement === document.body) viewTerm.term.focus(); };
+  ws.onclose = () => {
+    if (viewWs !== ws) return; // we closed it on purpose
+    viewWs = null; viewControl = false; viewTerm.setInput(false); $('#viewCtl').classList.add('hidden');
+    if (ended === 'owner stopped sharing with you') {
+      viewTerm.note(ended); $('#viewStatus').textContent = ended; viewWant = null;
+    } else {
+      viewTerm.note((ended || 'connection lost') + ' – waiting for the port to come back…');
+      $('#viewStatus').textContent = 'reconnecting…';
+      scheduleRejoin(Date.now());
+    }
+    loadStreams();
+  };
+}
+function scheduleRejoin(since) {
+  clearTimeout(rejoinTimer);
+  rejoinTimer = setTimeout(async () => {
+    if (!viewWant || viewWs) return;
+    let list = null;
+    try { list = await api('GET', '/api/streams'); } catch {}
+    const s = list?.find(s => !s.mine && s.owner === viewWant.owner && s.label === viewWant.label);
+    if (s) return watch(s.id, s.owner, s.label, true);
+    if (Date.now() - since > 10 * 60 * 1000) { // give up after 10 min
+      viewTerm.note('port did not come back'); $('#viewStatus').textContent = 'port is gone'; viewWant = null; return;
+    }
+    scheduleRejoin(since);
+  }, 3000);
+}
+function stopWatching(keepWant = false) {
+  clearTimeout(rejoinTimer);
+  if (!keepWant) viewWant = null;
+  const ws = viewWs; viewWs = null; ws?.close();
+}
+$('#viewClose').addEventListener('click', () => { stopWatching(); $('#viewer').classList.add('hidden'); });
+
+// ================= admin: status =================
+function ago(secs) {
+  secs = Math.max(0, secs);
+  if (secs < 10) return 'just now';
+  if (secs < 60) return secs + ' s ago';
+  if (secs < 3600) return Math.floor(secs / 60) + ' min ago';
+  if (secs < 86400) return Math.floor(secs / 3600) + ' h ago';
+  return Math.floor(secs / 86400) + ' d ago';
+}
+function dur(secs) {
+  const d = Math.floor(secs / 86400), h = Math.floor(secs % 86400 / 3600), m = Math.floor(secs % 3600 / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+function browser(ua) {
+  if (!ua) return '';
+  const b = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome'
+    : /Safari\//.test(ua) ? 'Safari' : /curl|wget|python|Go-http/i.test(ua) ? ua.split(' ')[0] : 'other';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows'
+    : /Mac OS X/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : '';
+  return `<span title="${esc(ua)}">${esc(b)}${os ? ' · ' + os : ''}</span>`;
+}
+const viaTag = v => `<span class="tag ${v === 'tunnel' ? '' : 'grey'}">${esc(v)}</span>`;
+const none = (cols, msg) => `<tr><td colspan="${cols}" class="empty">${msg}</td></tr>`;
+let statusData = null;
+async function loadStatus() {
+  if (!me?.admin) return;
+  let d;
+  try { d = statusData = await api('GET', '/api/status'); } catch { return; }
+  $('#failCount').textContent = d.failed_24h;
+  $('#failCount').classList.toggle('hidden', !d.failed_24h);
+  if (cur.view !== 'status') return;
+  const now = d.now, online = d.sessions.filter(s => s.online);
+  $('#stUpdated').textContent = 'updated ' + new Date(now * 1000).toLocaleTimeString() + ' · refreshes every 5 s';
+  const card = (n, label) => `<div class="card"><b>${n}</b><span>${label}</span></div>`;
+  $('#stCards').innerHTML = card(new Set(online.map(s => s.username)).size, 'users online now')
+    + card(d.sessions.length, 'active login sessions')
+    + card(d.connections.length, 'live connections')
+    + card(d.uploads.length, 'uploads in progress')
+    + card(d.ips.length, 'IP addresses seen')
+    + card(`<span style="font-size:inherit;color:${d.failed_24h ? 'var(--err)' : 'inherit'}">${d.failed_24h}</span>`, 'failed logins (24 h)')
+    + card(dur(now - d.started), 'server uptime');
+
+  $('#stSessions').innerHTML = d.sessions.length ? d.sessions.map(s => `<tr>
+      <td>${s.online ? '<span class="live"></span>' : '<span class="live off"></span>'}${esc(s.username)} ${s.current ? '<span class="who">(this browser)</span>' : ''}</td>
+      <td class="mono">${esc(s.ip)} ${viaTag(s.via)}</td>
+      <td>${browser(s.ua)}</td>
+      <td title="${esc(fmtDate(s.created))}">${ago(now - s.created)}</td>
+      <td title="${esc(fmtDate(s.last_seen))}">${s.online ? 'online' : ago(now - s.last_seen)}</td>
+      <td class="act">${s.current ? '' : `<button class="danger" data-kick="${esc(s.id)}" data-u="${esc(s.username)}">Log out</button>`}</td></tr>`).join('')
+    : none(6, 'Nobody is logged in.');
+
+  const rows = d.connections.map(c => `<tr><td>${esc(c.kind)}</td><td>${esc(c.user)}</td><td class="mono">${esc(c.ip)} ${viaTag(c.via)}</td>
+      <td>${esc(c.detail)}</td><td>${ago(now - c.since)}</td></tr>`)
+    .concat(d.uploads.map(u => `<tr><td>upload</td><td>${esc(u.user)}</td><td></td>
+      <td>${esc(u.path)}${u.shared ? ' (shared folder)' : ''} · ${fmtSize(u.received)} / ${fmtSize(u.size)} (${u.size ? Math.floor(u.received * 100 / u.size) : 100}%)</td>
+      <td>${u.idle_secs < 10 ? 'active' : 'idle ' + dur(u.idle_secs)}</td></tr>`));
+  $('#stConns').innerHTML = rows.length ? rows.join('') : none(5, 'No serial ports, viewers or uploads right now.');
+
+  $('#stIps').innerHTML = d.ips.length ? d.ips.map(i => `<tr>
+      <td class="mono">${esc(i.ip)}</td><td>${viaTag(i.via)}</td>
+      <td>${i.users.map(esc).join(', ') || '<span class="who">–</span>'}</td>
+      <td class="num">${i.requests}</td>
+      <td class="num">${i.logins_ok} / ${i.logins_failed ? `<b style="color:var(--err)">${i.logins_failed}</b>` : 0}</td>
+      <td title="${esc(fmtDate(i.first))}">${ago(now - i.first)}</td>
+      <td title="${esc(fmtDate(i.last))}">${ago(now - i.last)}</td></tr>`).join('') : none(7, 'None yet.');
+  renderLogins();
+}
+function renderLogins() {
+  const d = statusData; if (!d) return;
+  const list = $('#stFailOnly').checked ? d.logins.filter(e => !e.ok) : d.logins;
+  $('#stLogins').innerHTML = list.length ? list.slice(0, 200).map(e => `<tr>
+      <td title="${esc(ago(d.now - e.time))}">${esc(fmtDate(e.time))}</td>
+      <td>${e.ok ? '<span class="tag ok">ok</span>' : `<span class="tag bad">failed</span> <span class="who">${esc(e.reason)}</span>`}</td>
+      <td>${esc(e.kind)}</td><td>${esc(e.username)}</td>
+      <td class="mono">${esc(e.ip)} ${viaTag(e.via)}</td></tr>`).join('') : none(5, 'No attempts recorded.');
+}
+$('#stFailOnly').addEventListener('change', renderLogins);
+$('#stSessions').addEventListener('click', async e => {
+  const id = e.target.dataset.kick; if (!id) return;
+  if (!confirm(`Log out this session of ${e.target.dataset.u}?`)) return;
+  try { await api('DELETE', '/api/status/sessions/' + encodeURIComponent(id)); toast('Logged out'); loadStatus(); } catch (err) { toast(err.message); }
+});
+// Admins: refresh the page while it's open, and the failed-login badge every minute otherwise.
+let statusTick = 0;
+setInterval(() => { if (me?.admin && (cur.view === 'status' || ++statusTick % 12 === 0)) loadStatus(); }, 5000);
+
+// ================= init =================
+(async () => {
+  me = await api('GET', '/api/me');
+  $('#who').textContent = me.username;
+  if (me.admin) { $('#usersTab').classList.remove('hidden'); $('#statusTab').classList.remove('hidden'); loadStatus(); }
+  serialUi();
+  await loadShared(true);
+  showView();
+  autoAttach();
+})();
+</script>
+</body>
+</html>
