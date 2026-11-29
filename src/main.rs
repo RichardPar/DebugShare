@@ -40,6 +40,8 @@ mod status;
 mod uploads;
 
 const APP_NAME: &str = "DebugShare";
+/// Taken from Cargo.toml, so bumping `version` there is the only step.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const COOKIE: &str = "debugshare_session";
 const SESSION_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 /// A login is never kept longer than this, even if it is used every day.
@@ -395,7 +397,12 @@ fn asset_version() -> &'static str {
 async fn index(_u: CurrentUser) -> Response {
     (
         [(header::CACHE_CONTROL, "no-cache")],
-        Html(INDEX_HTML.replace("{{APP_NAME}}", APP_NAME).replace("{{V}}", asset_version())),
+        Html(
+            INDEX_HTML
+                .replace("{{APP_NAME}}", APP_NAME)
+                .replace("{{VERSION}}", VERSION)
+                .replace("{{V}}", asset_version()),
+        ),
     )
         .into_response()
 }
@@ -732,6 +739,10 @@ async fn security(State(st): St, req: axum::extract::Request, next: axum::middle
 
 #[tokio::main]
 async fn main() {
+    if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
+        println!("{APP_NAME} {VERSION}");
+        return;
+    }
     let bind = std::env::var("DEBUGSHARE_BIND").unwrap_or_else(|_| "0.0.0.0:8090".into());
     let data_dir =
         PathBuf::from(std::env::var("DEBUGSHARE_DATA").unwrap_or_else(|_| "./data".into()));
@@ -900,7 +911,7 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(&bind)
         .await
         .unwrap_or_else(|e| panic!("cannot bind {bind}: {e}"));
-    println!("{APP_NAME} listening on http://{bind}");
+    println!("{APP_NAME} {VERSION} listening on http://{bind}");
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),

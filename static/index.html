@@ -334,6 +334,7 @@
     <div class="hm-head"><span class="uav big" id="userAv2"></span><div><b id="who"></b><div class="who" id="whoRole" style="font-size:12px"></div></div></div>
     <button type="button" id="pwBtn">🔑 Change password</button>
     <form method="post" action="/logout" style="margin:0"><button>🚪 Log out</button></form>
+    <div class="who" style="font-size:11px;padding:6px 12px 2px;text-align:right">{{APP_NAME}} v{{VERSION}}</div>
   </div>
 </header>
 
@@ -1557,7 +1558,7 @@ async function loadStatus() {
     + card(d.uploads.length, 'uploads in progress')
     + card(d.ips.length, 'IP addresses seen')
     + card(`<span style="font-size:inherit;color:${d.failed_24h ? 'var(--err)' : 'inherit'}">${d.failed_24h}</span>`, 'failed logins (24 h)')
-    + card(dur(now - d.started), 'server uptime');
+    + card(dur(now - d.started), 'uptime · v' + esc(d.version));
 
   $('#stSessions').innerHTML = d.sessions.length ? d.sessions.map(s => `<tr>
       <td>${s.online ? '<span class="live"></span>' : '<span class="live off"></span>'}${esc(s.username)} ${s.current ? '<span class="who">(this browser)</span>' : ''}</td>

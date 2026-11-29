@@ -374,6 +374,7 @@ pub async fn get_status(
         .count();
 
     Json(serde_json::json!({
+        "version": crate::VERSION,
         "now": now,
         "started": st.monitor.started,
         "online_secs": ONLINE_SECS,
