@@ -4,9 +4,10 @@ A small self-hosted file dump and serial-debug tool:
 
 - **Login** with an admin **user manager**, and **invite codes** so people can create their own account
 - A **messenger** for groups (1:n, up to 32 people) as well as direct chats
-  between two friends, with friend requests, and group or direct audio/video
-  calls with screen sharing (direct between browsers when possible, otherwise
-  through the tunnel)
+  between two friends, with friend requests, photos, files, emoji and GIFs
+- **Video and voice calls** in any chat, including group calls, with screen
+  sharing, camera/mic pickers and a call window you can move and resize. Media
+  goes direct between browsers when possible, otherwise through the tunnel
 - An admin **Status** page: who's logged in, live connections, IP addresses and login attempts
 - A **private file space per user**, with folders
 - **Drag & drop** uploads — files or whole folders — chunked and resumable
@@ -31,12 +32,16 @@ account menu and the admin Status page show it too.
 
 ## Screenshots
 
+Demo accounts and data. The faces in the call screenshots are drawn cartoons fed in as fake cameras.
+
 | | |
 |---|---|
 | ![My files](docs/screenshots/files.png) | ![Messenger](docs/screenshots/messenger.png) |
 | **My files:** drag & drop uploads, folders, sharing | **Messenger:** chats, groups, calls |
 | ![User manager](docs/screenshots/users.png) | ![Status](docs/screenshots/status.png) |
 | **User manager** and invite codes (admin) | **Status:** sessions, connections, IPs, logins (admin) |
+| ![Group video call](docs/screenshots/call-video.png) | ![Voice call](docs/screenshots/call-audio.png) |
+| **Video call** with a group (screen sharing, mute, camera pickers) | **Voice call:** a compact window, with a ring on whoever is talking |
 
 <img src="docs/screenshots/account-menu.png" alt="Account menu" width="340" align="right">
 
@@ -390,11 +395,17 @@ Inside the messenger:
   - Each item is at most 8 MB, and the library at most `DEBUGSHARE_GIF_LIBRARY`
     (2 GB). It doesn't count against personal quotas.
 
-**Calls:** 📞 *Call* (audio) or 🎥 *Video* in any chat, including groups. Every
+#### Video and voice calls
+
+![Incoming call](docs/screenshots/call-ringing.png)
+
+📞 *Call* (voice) or 🎥 *Video* in any chat, including groups. Every
 online member's open pages ring, with *Answer*, *Answer audio only* or
 *Decline*. Unanswered calls stop after 45 s. A group call keeps going while
 anyone is in it, and members can **Join** a call already in progress from the
 chat header. During a call:
+
+![Group video call](docs/screenshots/call-video.png)
 
 - *Mute*, *Camera on/off* and *Share screen* (a window, tab or the whole
   screen).
@@ -408,7 +419,7 @@ chat header. During a call:
   double-clicking the title bar) fills the browser window and **⤡** goes back;
   **⛶** is true full screen. Double-click a person to view just them full
   screen. In a small frame the buttons shrink to icons.
-- **Audio-only calls stay compact:** just avatars and names, with a green
+- **Voice (audio-only) calls stay compact:** just avatars and names, with a green
   ring on whoever is talking and 🔇 on anyone muted. The frame expands to the
   video layout when anyone starts video or shares a screen, and shrinks back
   when all video stops. Each layout remembers its own size.
