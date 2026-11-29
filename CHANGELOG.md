@@ -2,6 +2,13 @@
 
 ## 2026-11-29 (later) — Delete messages, tidier message box, GIF categories
 
+### A tidier header
+- **Account menu:** a round user icon with your initials, holding Change
+  password and Log out.
+- **Admin menu:** a ☰ menu with User management, Settings and Status (a red dot
+  shows failed logins).
+- **Narrow windows:** the tabs move into ☰, so the header stays on one line.
+
 ### 🗑 Delete your own messages
 - Hover one of your messages and click 🗑. It's gone for everyone at once and
   becomes *🪦 This message was deleted*, which also shows in the chat list.
@@ -17,11 +24,32 @@
 - Pop-ups (emoji, GIF, ✨) open just above the message box, even when it has
   grown to several lines.
 
-### GIF library: 705 GIFs in 18 mood categories
-- **Categories:** 👍 Reaction, 😀 Happy, 😂 LOL, 😢 Sad, 😡 Angry, 😴 Sleepy,
-  😮 Shocked, 🤔 Confused, 🤦 Facepalm, ❤️ Love, 🙏 Thanks, 👋 Hi/Bye,
-  🎉 Celebrate, 💃 Dance, 🐾 Animals, ⏳ Waiting, 💻 Work, 🍕 Food. A category is
-  an exact tag, so "no" doesn't also match "nope".
+### KLIPY GIF search (optional)
+- **Admin switch:** a new admin **Settings** tab, where you turn KLIPY on, enter
+  the app key, choose the content filter and test the key.
+- **Picker:** when it's on, the GIF picker gets a *📚 Library | KLIPY* switch.
+  KLIPY shows Trending, KLIPY's categories and *Search KLIPY*, loads more as you
+  scroll, and says "Powered by KLIPY".
+- **Following KLIPY's rules:** browsers talk to KLIPY directly (no proxy or
+  cache on the server), results stay in KLIPY's order in their own grid, and
+  each send is reported to KLIPY with an anonymous per-user ID. When it's off,
+  browsers never contact KLIPY.
+- **URL check:** the server only accepts KLIPY media URLs.
+
+### GIF library: 705 GIFs, categories matching KLIPY's
+- **Categories:** 👋 Hello, 😂 LOL, 🎂 Happy Birthday, 🙏 Thank You, 🤩 Excited,
+  ✅ Yes, ❌ No, 😔 Sorry, 😀 Happy, 😢 Sad, 👍 Thumbs Up, 😱 Scared. These are
+  the same as KLIPY's categories, in KLIPY's order, and the KLIPY tab shows them
+  with the same labels. A category is an exact tag, so "no" doesn't also match
+  "nope".
+- **Re-filed:** the library was sorted into these by each GIF's search term and
+  Tenor tags. About 280 GIFs are in at least one category; the rest (angry,
+  sleepy, work, animals and so on) are under All and found by searching.
+- **KLIPY's categories:** at most 12, leaving out kissing, love and dancing.
+- **Topped up:** 36 more Tenor GIFs, 18 each for 😱 Scared and 😔 Sorry, so each
+  now has 24 (741 GIFs in all).
+- **Picker styling:** Popular / New / Mine and the search box now match the
+  Library | KLIPY switch.
 - **The library:** the 36 Wikimedia GIFs were replaced by 705 popular GIFs
   collected from Tenor's public search pages (safe-search results, animated
   WebP, 194 MB). Each was checked by eye; politicians, adverts, swearing and

@@ -16,6 +16,35 @@
   header nav a { padding:6px 12px; border-radius:7px; color:inherit; text-decoration:none; font-size:14px; }
   header nav a:hover { background:color-mix(in srgb, var(--fg) 7%, transparent); }
   header nav a.on { background:color-mix(in srgb, var(--accent) 15%, transparent); color:var(--accent); font-weight:600; }
+  header { position:relative; container:hdr / inline-size; flex-wrap:nowrap; }
+  .hbtn { position:relative; border:0; font-size:20px; line-height:1; padding:5px 9px; margin-right:2px; }
+  .hbtn:hover, .hbtn.open, .ubtn:hover, .ubtn.open { filter:none; background:color-mix(in srgb, var(--fg) 8%, transparent); }
+  .hbtn.on { color:var(--accent); background:color-mix(in srgb, var(--accent) 15%, transparent); }
+  .hdot { position:absolute; top:4px; right:5px; width:8px; height:8px; border-radius:50%; background:var(--err); border:2px solid var(--card); }
+  .ubtn { border:0; padding:3px; border-radius:50%; margin-left:4px; }
+  .uav { display:inline-grid; place-items:center; width:30px; height:30px; border-radius:50%; color:#fff; font-size:12px; font-weight:700; letter-spacing:.02em; user-select:none; }
+  .uav.big { width:38px; height:38px; font-size:14px; flex:none; }
+  .hmenu { position:absolute; top:calc(100% + 4px); left:12px; z-index:40; min-width:220px; background:var(--card); border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px #0003; padding:6px; display:flex; flex-direction:column; }
+  .hmenu.right { left:auto; right:12px; }
+  .hmenu a, .hmenu button { display:flex; align-items:center; gap:8px; width:100%; text-align:left; padding:8px 10px; border:0; border-radius:8px; background:transparent; color:inherit; text-decoration:none; font-size:14px; box-sizing:border-box; }
+  .hmenu a:hover, .hmenu button:hover { filter:none; background:color-mix(in srgb, var(--fg) 7%, transparent); }
+  .hmenu a.on { background:color-mix(in srgb, var(--accent) 15%, transparent); color:var(--accent); font-weight:600; }
+  .hmenu .tag { margin-left:auto; }
+  .hm-sep { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); padding:8px 10px 4px; }
+  .hm-head { display:flex; gap:10px; align-items:center; padding:8px 10px 10px; margin-bottom:4px; border-bottom:1px solid var(--line); }
+  .hm-narrow { display:none; }
+  /* the hamburger is only needed by admins (admin pages), or by everyone when the header is narrow */
+  body:not(.is-admin) #menuBtn { display:none; }
+  @container hdr (max-width:760px) {
+    header nav { display:none; }
+    #menuBtn { display:inline-block !important; }
+    .hm-narrow { display:block; }
+    .hm-admin .hm-sep { border-top:1px solid var(--line); margin-top:4px; }
+    #chatBtn .lbl { display:none; }
+  }
+  header > h1 { white-space:nowrap; }
+  header nav { min-width:0; }
+  #chatBtn { margin-left:auto; }
   .who { color:var(--muted); font-size:13px; }
   main { max-width:1100px; margin:0 auto; padding:20px; display:grid; gap:20px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
@@ -174,8 +203,27 @@
   #memeCanvas { display:block; max-width:100%; max-height:46vh; margin:10px auto; border-radius:8px; background:#222; }
   .swatch { width:26px; height:26px; border-radius:6px; padding:0; border:1px solid var(--line); }
   .gifb span { font-weight:800; font-size:9.5px; letter-spacing:.04em; line-height:1; padding:3px 4px; border:1.5px solid currentColor; border-radius:5px; opacity:.85; }
-  .gifpop { width:min(450px, calc(100% - 24px)); }
-  .gif-cats { display:flex; flex-wrap:wrap; gap:3px; margin-bottom:6px; }
+  /* fixed height: switching Library/KLIPY, tabs or categories never resizes it; the grid takes the slack */
+  .gifpop { width:min(450px, calc(100% - 24px)); height:min(520px, 68vh); display:flex; flex-direction:column; }
+  .gifpop > * { flex:none; }
+  .gifpop > .gif-grid { flex:1 1 0; min-height:0; max-height:none; align-content:start; grid-auto-rows:max-content; }
+  .gifpop > .gif-grid > .gif-tile { aspect-ratio:1; height:auto; }
+  #klipyCats { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; padding-bottom:2px; }
+  .gifpop > .row { min-height:34px; }
+  .gif-src { display:flex; gap:4px; margin-bottom:6px; }
+  .gif-src button { flex:1; padding:4px 8px; font-size:13px; font-weight:600; border-radius:8px; }
+  .gif-src button.on { background:color-mix(in srgb, var(--accent) 16%, transparent); border-color:var(--accent); }
+  /* Popular/New/Mine: the same look as the Library/KLIPY switch, a size smaller */
+  .gif-sort { display:flex; gap:4px; margin:6px 0; }
+  .gif-sort button { flex:1; padding:2px 8px; font-size:12px; border-radius:8px; }
+  .gif-sort button.on { background:color-mix(in srgb, var(--accent) 16%, transparent); border-color:var(--accent); font-weight:600; }
+  #gifQ { font:inherit; font-size:13px; padding:5px 10px; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; box-sizing:border-box; }
+  #gifQ:focus { outline:none; border-color:var(--accent); }
+  .klipy-by { margin-left:auto; font-size:11px; color:var(--muted); letter-spacing:.02em; }
+  .klipy-by b { color:var(--fg); letter-spacing:.06em; }
+  .gif-grid .k-more { grid-column:1/-1; text-align:center; font-size:12px; color:var(--muted); padding:8px; }
+  .m-klipy-off { font-size:12px; color:var(--muted); padding:8px 12px; border:1px dashed var(--line); border-radius:12px; }
+  .gif-cats { flex-wrap:wrap; gap:3px; margin-bottom:6px; }
   .gif-cats button { flex:none; border:1px solid var(--line); border-radius:999px; padding:1px 7px; font-size:11.5px; line-height:1.5; background:transparent; }
   .gif-cats button.on { background:color-mix(in srgb, var(--accent) 16%, transparent); border-color:var(--accent); }
   .gif-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:4px; max-height:min(320px, 45vh); overflow-y:auto; }
@@ -259,18 +307,34 @@
 <body>
 <div id="overlay">Drop files or folders to upload</div>
 <header>
+  <button type="button" id="menuBtn" class="hbtn" title="Menu" aria-haspopup="menu" aria-expanded="false">☰<span id="menuDot" class="hdot hidden"></span></button>
   <h1>{{APP_NAME}}</h1>
   <nav>
     <a href="#/me" data-view="files">My files</a>
     <a href="#/shared" data-view="shared">Shared with me <span id="sharedCount" class="tag hidden"></span></a>
     <a href="#/serial" data-view="serial"><span id="serialLive" class="live hidden"></span>Serial <span id="liveCount" class="tag hidden"></span></a>
-    <a href="#/users" data-view="users" id="usersTab" class="hidden">Users</a>
-    <a href="#/status" data-view="status" id="statusTab" class="hidden">Status <span id="failCount" class="tag bad hidden" title="failed logins in the last 24 h"></span></a>
   </nav>
-  <button id="chatBtn" title="Open the messenger (it stays open while you use the other tabs)">💬 Messenger <span id="chatCount" class="tag bad hidden"></span></button>
-  <span class="who" id="who"></span>
-  <button id="pwBtn">Change password</button>
-  <form method="post" action="/logout" style="margin:0"><button>Log out</button></form>
+  <button id="chatBtn" title="Open the messenger (it stays open while you use the other tabs)">💬<span class="lbl"> Messenger</span> <span id="chatCount" class="tag bad hidden"></span></button>
+  <button type="button" id="userBtn" class="ubtn" title="Account" aria-haspopup="menu" aria-expanded="false"><span class="uav" id="userAv"></span></button>
+
+  <div id="mainMenu" class="hmenu hidden" role="menu">
+    <div class="hm-narrow">
+      <a href="#/me" data-view="files">📁 My files</a>
+      <a href="#/shared" data-view="shared">🤝 Shared with me</a>
+      <a href="#/serial" data-view="serial">🔌 Serial</a>
+    </div>
+    <div class="hm-admin hidden">
+      <div class="hm-sep">Admin</div>
+      <a href="#/users" data-view="users" id="usersTab">👥 User management</a>
+      <a href="#/settings" data-view="settings" id="settingsTab">⚙️ Settings</a>
+      <a href="#/status" data-view="status" id="statusTab">📊 Status <span id="failCount" class="tag bad hidden" title="failed logins in the last 24 h"></span></a>
+    </div>
+  </div>
+  <div id="userMenu" class="hmenu right hidden" role="menu">
+    <div class="hm-head"><span class="uav big" id="userAv2"></span><div><b id="who"></b><div class="who" id="whoRole" style="font-size:12px"></div></div></div>
+    <button type="button" id="pwBtn">🔑 Change password</button>
+    <form method="post" action="/logout" style="margin:0"><button>🚪 Log out</button></form>
+  </div>
 </header>
 
 <main>
@@ -400,6 +464,29 @@
       <tbody id="invites"></tbody>
     </table>
   </section>
+  <!-- ============ settings (admin) ============ -->
+  <section id="view-settings" class="hidden">
+    <h2>Settings</h2>
+    <form id="klipyForm" class="card" style="max-width:640px;padding:14px 18px">
+      <h3 style="margin:0 0 4px">KLIPY GIF search</h3>
+      <p class="who" style="margin:0 0 12px">Adds a <strong>KLIPY</strong> tab to the messenger's GIF picker: trending GIFs, categories and search from <a href="https://klipy.com" target="_blank" rel="noopener">KLIPY</a>, alongside the shared library.
+        KLIPY requires browsers to talk to it directly, so while this is on, people's browsers contact <code>api.klipy.com</code> and <code>static.klipy.com</code> (KLIPY sees their IP address) and the key below is sent to logged-in users' pages.
+        Each user is identified to KLIPY only by a random id, never their username.</p>
+      <label class="chk" style="margin-bottom:10px"><input type="checkbox" name="enabled"> Enable KLIPY</label>
+      <div class="row" style="margin-bottom:10px">
+        <input type="password" name="key" placeholder="KLIPY app key" autocomplete="off" spellcheck="false" style="flex:1;min-width:240px;font-family:ui-monospace,Menlo,Consolas,monospace">
+        <button type="button" id="klipyShow" title="Show or hide the key">👁</button>
+      </div>
+      <label class="chk" style="margin-bottom:12px">Content filter
+        <select name="filter"><option value="high">high (strictest)</option><option value="medium">medium</option><option value="low">low</option><option value="off">off</option></select></label>
+      <div class="row">
+        <button class="primary">Save</button>
+        <button type="button" id="klipyTest" title="Ask KLIPY for one trending GIF with this key, from your browser">Test key</button>
+        <span class="who" id="klipyStatus"></span>
+      </div>
+      <p class="who" style="margin:12px 0 0;font-size:12px">Get a key at <a href="https://partner.klipy.com/api-keys" target="_blank" rel="noopener">partner.klipy.com</a>. Leave ads switched off for the key there. Changes apply when people reload the page.</p>
+    </form>
+  </section>
   <!-- ============ status (admin) ============ -->
   <section id="view-status" class="hidden">
     <div class="row spread"><h2 style="margin:0">Status</h2><span class="who" id="stUpdated"></span></div>
@@ -473,14 +560,18 @@
     <button id="memeBtn" class="primary" style="width:100%;margin-top:8px">🖼 Make a meme…</button>
   </div>
   <div id="gifPop" class="pop gifpop hidden">
+    <div class="gif-src hidden" id="gifSrc"><button type="button" data-src="lib" class="on">📚 Library</button><button type="button" data-src="klipy">KLIPY</button></div>
     <input type="search" id="gifQ" placeholder="Search GIFs by tag…" autocomplete="off" style="width:100%">
-    <div class="pop-tabs" id="gifTabs" style="margin-top:6px"><button type="button" data-gsort="popular" class="on">🔥 Popular</button><button type="button" data-gsort="recent">🆕 New</button><button type="button" data-gsort="mine">⭐ Mine</button></div>
-    <div class="gif-cats" id="gifCats"><button type="button" data-gcat="" class="on">All</button><button type="button" data-gcat="reaction">👍 Reaction</button><button type="button" data-gcat="happy">😀 Happy</button><button type="button" data-gcat="lol">😂 LOL</button><button type="button" data-gcat="sad">😢 Sad</button><button type="button" data-gcat="angry">😡 Angry</button><button type="button" data-gcat="sleepy">😴 Sleepy</button><button type="button" data-gcat="shocked">😮 Shocked</button><button type="button" data-gcat="confused">🤔 Confused</button><button type="button" data-gcat="facepalm">🤦 Facepalm</button><button type="button" data-gcat="love">❤️ Love</button><button type="button" data-gcat="thanks">🙏 Thanks</button><button type="button" data-gcat="hello">👋 Hi/Bye</button><button type="button" data-gcat="celebrate">🎉 Celebrate</button><button type="button" data-gcat="dance">💃 Dance</button><button type="button" data-gcat="animals">🐾 Animals</button><button type="button" data-gcat="waiting">⏳ Waiting</button><button type="button" data-gcat="work">💻 Work</button><button type="button" data-gcat="food">🍕 Food</button></div>
+    <div class="gif-sort" id="gifTabs"><button type="button" data-gsort="popular" class="on">🔥 Popular</button><button type="button" data-gsort="recent">🆕 New</button><button type="button" data-gsort="mine">⭐ Mine</button></div>
+    <div class="gif-cats" id="gifCats"><button type="button" data-gcat="" class="on">All</button><button type="button" data-gcat="hello">👋 Hello</button><button type="button" data-gcat="lol">😂 LOL</button><button type="button" data-gcat="happy-birthday">🎂 Happy Birthday</button><button type="button" data-gcat="thank-you">🙏 Thank You</button><button type="button" data-gcat="excited">🤩 Excited</button><button type="button" data-gcat="yes">✅ Yes</button><button type="button" data-gcat="no">❌ No</button><button type="button" data-gcat="sorry">😔 Sorry</button><button type="button" data-gcat="happy">😀 Happy</button><button type="button" data-gcat="sad">😢 Sad</button><button type="button" data-gcat="thumbs-up">👍 Thumbs Up</button><button type="button" data-gcat="scared">😱 Scared</button></div>
+    <div class="gif-cats hidden" id="klipyCats"></div>
     <div class="gif-grid" id="gifGrid"></div>
+    <div class="gif-grid hidden" id="klipyGrid"></div>
     <div class="row" style="margin-top:6px">
       <button type="button" id="gifAdd" title="Add a GIF, WebP, PNG or short MP4/WebM to the library">➕ Upload</button><input type="file" id="gifFile" accept="image/gif,image/webp,image/png,image/jpeg,video/mp4,video/webm" hidden>
       <button type="button" id="gifMake" class="primary" title="Record a short clip from your camera, with captions">🎥 Make a GIF</button>
       <span class="who" id="gifInfo" style="margin-left:auto;font-size:11px"></span>
+      <span class="klipy-by hidden" id="klipyBy">Powered by <b>KLIPY</b></span>
     </div>
   </div>
   <div id="fxLayer"></div>
@@ -546,7 +637,7 @@
     <button id="gifRec" class="primary">⏺ Record</button><button id="gifRetake" class="hidden">↺ Retake</button>
     <span class="who" id="gifStatus"></span>
   </div>
-  <input type="text" id="gifTags" placeholder="tags so people can find it, e.g. facepalm, works-on-my-machine (add a category such as happy, sad, angry, sleepy, lol, love, work or animals)" maxlength="200" style="width:100%;margin-top:8px">
+  <input type="text" id="gifTags" placeholder="tags so people can find it, e.g. facepalm, works-on-my-machine (add a category such as hello, lol, thank-you, excited, yes, no, sorry, happy, sad, thumbs-up or scared)" maxlength="200" style="width:100%;margin-top:8px">
   <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="gifCancel">Cancel</button><button id="gifSave" disabled>Save to library</button><button id="gifSaveSend" class="primary" disabled>Save &amp; send</button></div>
 </dialog>
 
@@ -600,7 +691,7 @@ function parseHash() {
   const v = parts[0] || 'me';
   if (v === 'me') return { view: 'files', root: 'me', dir: parts.slice(1).join('/') };
   if (v === 's' && parts[1]) return { view: 'files', root: parts[1], dir: parts.slice(2).join('/') };
-  if (['shared', 'serial', 'users', 'status'].includes(v)) return { view: v };
+  if (['shared', 'serial', 'users', 'settings', 'status'].includes(v)) return { view: v };
   return { view: 'files', root: 'me', dir: '' };
 }
 function hrefFor(root, dir) { return '#/' + (root === 'me' ? 'me' : 's/' + encodeURIComponent(root)) + (dir ? '/' + encPath(dir) : ''); }
@@ -613,14 +704,16 @@ function showView() {
   cur.view = r.view;
   document.body.dataset.view = r.view;
   if (r.view !== 'serial') restoreTerm();
-  for (const v of ['files', 'shared', 'serial', 'users', 'status']) $('#view-' + v).classList.toggle('hidden', v !== r.view);
+  for (const v of ['files', 'shared', 'serial', 'users', 'settings', 'status']) $('#view-' + v).classList.toggle('hidden', v !== r.view);
   const tab = r.view === 'files' && r.root !== 'me' ? 'shared' : r.view;
-  document.querySelectorAll('header nav a').forEach(a => a.classList.toggle('on', a.dataset.view === tab));
+  document.querySelectorAll('header nav a, #mainMenu a').forEach(a => a.classList.toggle('on', a.dataset.view === tab));
+  $('#menuBtn').classList.toggle('on', ['users', 'settings', 'status'].includes(tab));
   if (r.view === 'files') { cur.root = r.root; cur.dir = r.dir; loadFiles(); }
   if (r.view === 'shared') loadShared();
   if (r.view === 'serial') { loadStreams(); setTimeout(fitAll, 0); }
   if (r.view === 'users') loadUsers();
   if (r.view === 'status') loadStatus();
+  if (r.view === 'settings') loadSettings();
 }
 window.addEventListener('hashchange', showView);
 
@@ -1453,6 +1546,7 @@ async function loadStatus() {
   try { d = statusData = await api('GET', '/api/status'); } catch { return; }
   $('#failCount').textContent = d.failed_24h;
   $('#failCount').classList.toggle('hidden', !d.failed_24h);
+  $('#menuDot').classList.toggle('hidden', !d.failed_24h);
   if (cur.view !== 'status') return;
   const now = d.now, online = d.sessions.filter(s => s.online);
   $('#stUpdated').textContent = 'updated ' + new Date(now * 1000).toLocaleTimeString() + ' · refreshes every 5 s';
@@ -1509,12 +1603,63 @@ $('#stSessions').addEventListener('click', async e => {
 let statusTick = 0;
 setInterval(() => { if (!POPOUT && me?.admin && (cur.view === 'status' || ++statusTick % 12 === 0)) loadStatus(); }, 5000);
 
+// ================= header menus (☰ and the user icon) =================
+const initials = n => (n.match(/[a-z0-9]/gi) || ['?']).slice(0, 2).join('').toUpperCase();
+const userColor = n => { let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 55% 45%)`; };
+function setMenu(id) {
+  for (const [m, b] of [['mainMenu', 'menuBtn'], ['userMenu', 'userBtn']]) {
+    const open = m === id && $('#' + m).classList.contains('hidden');
+    $('#' + m).classList.toggle('hidden', !open); $('#' + b).classList.toggle('open', open); $('#' + b).setAttribute('aria-expanded', open);
+  }
+}
+$('#menuBtn').addEventListener('click', e => { e.stopPropagation(); setMenu('mainMenu'); });
+$('#userBtn').addEventListener('click', e => { e.stopPropagation(); setMenu('userMenu'); });
+document.addEventListener('click', e => { if (!e.target.closest('.hmenu') || e.target.closest('a, button')) setMenu(null); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(null); });
+
+// ================= settings (admin) =================
+async function loadSettings() {
+  let r;
+  try { r = await api('GET', '/api/admin/settings'); } catch (e) { return toast(e.message); }
+  const f = $('#klipyForm');
+  f.enabled.checked = r.klipy.enabled; f.key.value = r.klipy.key; f.filter.value = r.klipy.filter || 'medium';
+  $('#klipyStatus').textContent = r.klipy.enabled ? '✅ On' : 'Off';
+}
+$('#klipyShow').addEventListener('click', () => { const k = $('#klipyForm').key; k.type = k.type === 'password' ? 'text' : 'password'; });
+$('#klipyForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api('PUT', '/api/admin/settings', { klipy_enabled: f.enabled.checked, klipy_key: f.key.value.trim(), klipy_filter: f.filter.value });
+    toast(f.enabled.checked ? 'KLIPY is on – reload the page to see it in the GIF picker' : 'Saved');
+    loadSettings();
+  } catch (err) { toast(err.message); }
+});
+$('#klipyTest').addEventListener('click', async () => {
+  const key = $('#klipyForm').key.value.trim(), st = $('#klipyStatus');
+  if (!key) return toast('Enter the key first');
+  st.textContent = 'Testing…';
+  try {
+    // From the browser, as KLIPY requires. Needs KLIPY switched on (saved), or the page's
+    // security policy blocks the request.
+    const r = await fetch(`https://api.klipy.com/api/v1/${encodeURIComponent(key)}/gifs/trending?per_page=1`);
+    const j = await r.json().catch(() => ({}));
+    st.textContent = r.ok && j.result ? '✅ The key works' : `❌ KLIPY said: ${j.errors?.message?.[0] || j.message || r.status}`;
+  } catch {
+    st.textContent = me.klipy ? '❌ Could not reach KLIPY' : 'Save with "Enable KLIPY" ticked and reload the page first (until then the browser blocks KLIPY)';
+  }
+});
+
 // ================= init =================
 (async () => {
   me = await api('GET', '/api/me');
   $('#who').textContent = me.username;
+  $('#whoRole').textContent = me.admin ? 'Administrator' : 'User';
+  for (const av of [$('#userAv'), $('#userAv2')]) { av.textContent = initials(me.username); av.style.background = userColor(me.username); }
+  $('#userBtn').title = me.username;
+  if (me.admin) { document.body.classList.add('is-admin'); $('.hm-admin').classList.remove('hidden'); }
   if (POPOUT) return; // messenger.js does the rest
-  if (me.admin) { $('#usersTab').classList.remove('hidden'); $('#statusTab').classList.remove('hidden'); loadStatus(); }
+  if (me.admin) loadStatus();
   serialUi();
   await loadShared(true);
   showView();

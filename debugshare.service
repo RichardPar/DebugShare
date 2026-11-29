@@ -1,6 +1,8 @@
 [Unit]
 Description=DebugShare file dump
 After=network.target
+# keep retrying forever instead of giving up after a burst of failed starts
+StartLimitIntervalSec=0
 
 [Service]
 User=debugshare
@@ -12,7 +14,9 @@ Environment=DEBUGSHARE_QUOTA=10G
 # 1 = always Secure (only if nobody uses the plain-http LAN address).
 Environment=DEBUGSHARE_SECURE_COOKIE=0
 ExecStart=/usr/local/bin/debugshare
-Restart=on-failure
+# always come back (crash, kill, or a clean exit), after a short pause
+Restart=always
+RestartSec=3s
 
 # Data: only the service account can read it (uploads, chats, password hashes).
 StateDirectory=debugshare

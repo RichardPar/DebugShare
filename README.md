@@ -110,7 +110,7 @@ Then add the public hostname → `http://localhost:8090` in the Cloudflare dashb
 | Var | Default | |
 |---|---|---|
 | `DEBUGSHARE_BIND` | `0.0.0.0:8090` | listen address |
-| `DEBUGSHARE_DATA` | `./data` | holds `home/<user>/`, `users.json`, `shares.json`, `invites.json`, `friends.json`, `groups.json`, `chat/`, `gifs/` + `gifs.json`, `tmp/` |
+| `DEBUGSHARE_DATA` | `./data` | holds `home/<user>/`, `users.json`, `shares.json`, `invites.json`, `friends.json`, `groups.json`, `chat/`, `gifs/` + `gifs.json`, `settings.json`, `tmp/` |
 | `DEBUGSHARE_ADMIN_PASSWORD` | random | first-run admin password only |
 | `DEBUGSHARE_QUOTA` | `10G` | default storage per user (`500M`, `10G`, `1T`, `unlimited`); admins can override it per user |
 | `DEBUGSHARE_GIF_LIBRARY` | `2G` | total size of the shared GIF library |
@@ -118,6 +118,15 @@ Then add the public hostname → `http://localhost:8090` in the Cloudflare dashb
 | `DEBUGSHARE_SECURE_COOKIE` | off | the cookie is already `Secure` for HTTPS (tunnel) visitors; `1` forces it for everyone — only if nobody uses the plain-http LAN address |
 
 ## Using it
+
+### The header
+
+*My files*, *Shared with me* and *Serial* are tabs across the top. On the right
+are the 💬 Messenger button and a round icon with your initials, which opens your
+account menu (*Change password*, *Log out*). Admins also get a **☰** menu on the
+left with *User management*, *Settings* and *Status*. A red dot on ☰ means there
+were failed logins in the last 24 h. When the window is narrow (or a wide
+messenger is docked), the tabs move into ☰ too.
 
 ### Accounts & invite codes
 
@@ -137,6 +146,32 @@ loads. The app itself doesn't log request URLs. Remaining exposure is wherever
 you paste the link (chat, email); single use plus expiry limits the damage.
 
 Forgotten passwords: an admin resets them in the Users tab.
+
+### Settings (admins)
+
+**KLIPY GIF search:** tick *Enable KLIPY*, paste the app key from
+[partner.klipy.com](https://partner.klipy.com/api-keys), pick a content filter
+(high, medium, low or off; medium by default) and *Save*. *Test key* asks KLIPY
+for one trending GIF from your browser. That only works once KLIPY is saved as
+on and the page has been reloaded, because until then the browser's security
+policy blocks KLIPY. People see the KLIPY tab after reloading.
+
+How it works, following KLIPY's integration rules:
+- **Direct from the browser:** browsers call `api.klipy.com` and load media
+  from `static.klipy.com` themselves. The server never proxies or caches KLIPY,
+  so KLIPY sees users' IP addresses.
+- **The key is visible to users:** while KLIPY is on, the key is sent to
+  logged-in pages, and the security policy allows those KLIPY domains. When it's
+  off, neither happens and browsers never contact KLIPY. KLIPY GIFs already in
+  chats then show as a placeholder.
+- **Anonymous IDs:** each user is identified to KLIPY by a random ID
+  (`customer_id`), never their username. When someone sends a KLIPY GIF, their
+  browser tells KLIPY's share endpoint, as KLIPY asks.
+- **URL check:** the server only accepts KLIPY messages whose media URL is on
+  `https://static.klipy.com`, `static1` or `static2`.
+- **Storage:** everything is kept in `settings.json`.
+- **Ads:** leave ads switched off for the key in KLIPY's dashboard. Ad entries
+  aren't shown.
 
 ### Status (admins)
 
@@ -253,12 +288,17 @@ Inside the messenger:
   GIPHY but self-hosted, with no outside service. GIFs play in the picker;
   click one to send it.
   - Tabs: *🔥 Popular* (most sent), *🆕 New* and *⭐ Mine*.
-  - Category chips: *Reaction, Happy, LOL, Sad, Angry, Sleepy, Shocked,
-    Confused, Facepalm, Love, Thanks, Hi/Bye, Celebrate, Dance, Animals, Waiting,
-    Work, Food*. Each is an exact tag (`reaction`, `happy`, `lol`, `sad`, `angry`,
-    `sleepy`, `shocked`, `confused`, `facepalm`, `love`, `thanks`, `hello`,
-    `celebrate`, `dance`, `animals`, `waiting`, `work`, `food`), so add one when
-    tagging a GIF to file it there. Categories combine with search and the tabs.
+  - Category chips match KLIPY's categories, in the same order: *Hello, LOL,
+    Happy Birthday, Thank You, Excited, Yes, No, Sorry, Happy, Sad, Thumbs Up,
+    Scared*. Each is an exact tag (`hello`, `lol`, `happy-birthday`, `thank-you`,
+    `excited`, `yes`, `no`, `sorry`, `happy`, `sad`, `thumbs-up`, `scared`), so add
+    one when tagging a GIF to file it there. GIFs in none of them are under *All*
+    and found by searching. Categories combine with search and the tabs.
+  - **KLIPY** (optional, an admin switches it on in *Settings*): a *📚 Library |
+    KLIPY* switch at the top of the picker. KLIPY shows trending GIFs, KLIPY's
+    own categories and *Search KLIPY*, in KLIPY's order, with more loading as you
+    scroll. Clicking one sends it; the chat shows it straight from KLIPY's media
+    servers (KLIPY GIFs aren't copied into the library).
   - **Adding to the library:**
     - **➕ Upload** a GIF, WebP, PNG/JPEG sticker or short MP4/WebM clip;
     - **⭐ GIF** under any photo or video in a chat;
@@ -579,6 +619,7 @@ All endpoints need the `debugshare_session` cookie from `POST /login`
 | GET | `/api/me` | `{username, admin, storage: {used, limit}}` |
 | POST | `/api/me/password` `{current, new}` | change your password |
 | GET | `/api/people` | other users (for share pickers) |
+| GET/PUT | `/api/admin/settings` `{klipy_enabled, klipy_key, klipy_filter}` | site settings (admin) |
 | GET | `/api/streams` | serial ports you own or that are shared with you |
 | WS | `/ws/serial/publish?label=` | attach a port (owner's browser) |
 | WS | `/ws/serial/view/{id}` | watch / type into a shared port |

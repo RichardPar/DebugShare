@@ -94,9 +94,25 @@ pub struct Msg {
     /// a GIF from the shared library
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gif: Option<GifRef>,
+    /// a GIF from KLIPY (shown straight from KLIPY's media servers)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    klipy: Option<KlipyRef>,
     /// the sender deleted it: everything but who/when is gone
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
+}
+
+/// A KLIPY GIF in a chat: their media URL (checked to be one of their media hosts) and slug.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct KlipyRef {
+    slug: String,
+    url: String,
+    /// "image" (GIF/WebP) or "video" (MP4/WebM, shown looping and muted)
+    kind: String,
+    #[serde(default)]
+    w: u32,
+    #[serde(default)]
+    h: u32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -472,6 +488,7 @@ impl Hub {
             file: None,
             fx: None,
             gif: None,
+            klipy: None,
             deleted: false,
         };
         if let Err(e) = self.post(m, members).await {
@@ -502,6 +519,7 @@ impl Hub {
             m.text.clear();
             m.file = None;
             m.gif = None;
+            m.klipy = None;
             m.fx = None;
             m.deleted = true;
             let tomb = m.clone();
@@ -1088,6 +1106,18 @@ enum In {
     Fx { conv: String, fx: String },
     /// a GIF from the shared library
     Gif { conv: String, id: String },
+    /// a GIF from KLIPY
+    Klipy {
+        conv: String,
+        slug: String,
+        url: String,
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        w: u32,
+        #[serde(default)]
+        h: u32,
+    },
     /// a file already uploaded to the sender's space (path relative to their home)
     File {
         conv: String,
@@ -1221,6 +1251,7 @@ async fn handle(st: &Arc<AppState>, me: &str, conn_id: u64, m: In) {
                 file: None,
                 fx: None,
                 gif: None,
+                klipy: None,
                 deleted: false,
             };
             if let Err(e) = hub.post(msg, &members).await {
@@ -1254,6 +1285,7 @@ async fn handle(st: &Arc<AppState>, me: &str, conn_id: u64, m: In) {
                 file: Some(Attachment { owner: me.into(), path: rel, name, size: md.len(), kind: kind.into(), mime: mime.into() }),
                 fx: None,
                 gif: None,
+                klipy: None,
                 deleted: false,
             };
             if let Err(e) = hub.post(msg, &members).await {
@@ -1292,6 +1324,7 @@ async fn handle(st: &Arc<AppState>, me: &str, conn_id: u64, m: In) {
                 file: None,
                 fx: Some(fx),
                 gif: None,
+                klipy: None,
                 deleted: false,
             };
             if let Err(e) = hub.post(msg, &members).await {
@@ -1316,6 +1349,43 @@ async fn handle(st: &Arc<AppState>, me: &str, conn_id: u64, m: In) {
                 file: None,
                 fx: None,
                 gif: Some(GifRef { id: g.id, kind: g.kind, w: g.w, h: g.h }),
+                klipy: None,
+                deleted: false,
+            };
+            if let Err(e) = hub.post(msg, &members).await {
+                eprintln!("chat write failed: {e}");
+            }
+        }
+        In::Klipy { conv, slug, url, kind, w, h } => {
+            let Some(members) = hub.members(me, &conv).await else {
+                return err(hub, conn_id, "you're not in that conversation");
+            };
+            if !st.settings.klipy_on().await {
+                return err(hub, conn_id, "KLIPY GIFs are switched off");
+            }
+            let slug_ok = (1..=150).contains(&slug.len())
+                && slug.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+            if !slug_ok || !settings::klipy_media_url(&url) {
+                return err(hub, conn_id, "that isn't a KLIPY GIF");
+            }
+            let msg = Msg {
+                id: hub.new_msg_id(),
+                conv,
+                from: me.into(),
+                text: String::new(),
+                time: now_secs(),
+                call: None,
+                event: None,
+                file: None,
+                fx: None,
+                gif: None,
+                klipy: Some(KlipyRef {
+                    slug,
+                    url,
+                    kind: if kind == "video" { "video".into() } else { "image".into() },
+                    w: w.min(4096),
+                    h: h.min(4096),
+                }),
                 deleted: false,
             };
             if let Err(e) = hub.post(msg, &members).await {
@@ -1585,6 +1655,7 @@ async fn end_call(st: &Arc<AppState>, id: &str, reason: &str) {
         file: None,
         fx: None,
         gif: None,
+        klipy: None,
         deleted: false,
     };
     if let Err(e) = hub.post(log, &members).await {

@@ -31,6 +31,7 @@ use tokio_util::io::ReaderStream;
 
 mod files;
 mod gifs;
+mod settings;
 mod invites;
 mod messenger;
 mod quota;
@@ -95,6 +96,7 @@ struct AppState {
     usage: quota::UsageCache,
     messenger: messenger::Hub,
     gifs: gifs::Library,
+    settings: settings::Store,
 }
 
 type St = State<Arc<AppState>>;
@@ -481,7 +483,8 @@ fn asset(ctype: &'static str, body: &'static str) -> Response {
 
 async fn me(u: CurrentUser, State(st): St) -> Json<serde_json::Value> {
     let storage = quota::summary(&st, &u.username).await;
-    Json(serde_json::json!({ "username": u.username, "admin": u.admin, "app": APP_NAME, "storage": storage }))
+    let klipy = settings::klipy_for(&st, &u.username).await;
+    Json(serde_json::json!({ "username": u.username, "admin": u.admin, "app": APP_NAME, "storage": storage, "klipy": klipy }))
 }
 
 #[derive(Deserialize)]
@@ -656,6 +659,7 @@ async fn delete_user(
     files::forget_user(&st, &name).await?;
     messenger::forget_user(&st, &name).await?;
     gifs::forget_user(&st, &name).await;
+    settings::forget_user(&st, &name).await;
     // Their private files go with them.
     let home = st.home(&name);
     if tokio::fs::metadata(&home).await.is_ok() {
@@ -671,7 +675,7 @@ async fn delete_user(
 ///   cookies and JSON-only APIs);
 /// * adds headers that stop framing (clickjacking), MIME sniffing, and loading scripts or
 ///   connections from anywhere but this site.
-async fn security(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+async fn security(State(st): St, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     use axum::http::{HeaderValue, Method};
     let unsafe_method = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     let cross_site = req.headers().get("sec-fetch-site").is_some_and(|v| v == "cross-site");
@@ -687,12 +691,19 @@ async fn security(req: axum::extract::Request, next: axum::middleware::Next) -> 
         .filter(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)))
         .unwrap_or("")
         .to_string();
+    // KLIPY GIF search (when an admin switched it on): browsers call its API and load its
+    // media directly, as KLIPY requires. Otherwise nothing outside this site is reachable.
+    let (klipy_api, klipy_media) = if st.settings.klipy_on().await {
+        (format!(" {}", settings::KLIPY_API), format!(" {}", settings::KLIPY_MEDIA.join(" ")))
+    } else {
+        (String::new(), String::new())
+    };
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     let csp = format!(
         "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; \
-         connect-src 'self'{}; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+         img-src 'self' data: blob:{klipy_media}; media-src 'self' blob:{klipy_media}; worker-src 'self' blob:; \
+         connect-src 'self'{}{klipy_api}; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
         if host.is_empty() { String::new() } else { format!(" ws://{host} wss://{host}") }
     );
     let mut set = |k: &'static str, v: &str| {
@@ -767,6 +778,7 @@ async fn main() {
         usage: Mutex::new(HashMap::new()),
         messenger: messenger::Hub::load(&data_dir),
         gifs: gifs::Library::load(&data_dir),
+        settings: settings::Store::load(&data_dir),
     });
 
     // First run: create an admin account.
@@ -807,6 +819,7 @@ async fn main() {
         .route("/api/invites/{code}", delete(invites::revoke))
         .route("/logout", post(logout))
         .route("/api/me", get(me))
+        .route("/api/admin/settings", get(settings::get).put(settings::put))
         .route("/api/me/password", post(change_my_password))
         .route(
             "/static/xterm.js",
@@ -877,7 +890,7 @@ async fn main() {
         )
         .route("/api/status", get(status::get_status))
         .route("/api/status/sessions/{id}", delete(status::kick_session))
-        .layer(axum::middleware::from_fn(security))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), security))
         .layer(axum::middleware::from_fn_with_state(state.clone(), status::track))
         .with_state(state.clone());
 

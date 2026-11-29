@@ -51,7 +51,7 @@
     if (m.event) return `${m.from} ${m.event}`;
     const who = m.from === me.username ? 'You: ' : '';
     if (m.deleted) return who + '🪦 Message deleted';
-    if (m.gif) return who + '🎞 GIF';
+    if (m.gif || m.klipy) return who + '🎞 GIF';
     if (m.fx) return who + (m.fx === 'nudge' ? '📳 Nudge!' : '✨ Wink: ' + (WINKS[m.fx.split(':')[1]]?.[0] || ''));
     if (m.file) return who + ({ image: '📷 Photo', video: '🎬 Video', audio: '🎵 Audio' }[m.file.kind] || '📎 ' + m.file.name);
     return who + m.text.replace(/\s+/g, ' ');
@@ -152,7 +152,7 @@
       if (watching) markRead(msg.conv);
       else {
         c.unread = (c.unread || 0) + 1;
-        if (!msg.call && !msg.fx) { tone('blip'); notify(c.dm ? msg.from : `${msg.from} in ${c.title}`, (msg.file ? preview({ ...msg, from: '' }) : msg.text).slice(0, 140), 'msg-' + msg.conv); }
+        if (!msg.call && !msg.fx) { tone('blip'); notify(c.dm ? msg.from : `${msg.from} in ${c.title}`, (msg.file || msg.gif || msg.klipy ? preview({ ...msg, from: '' }) : msg.text).slice(0, 140), 'msg-' + msg.conv); }
       }
     }
     M.convs.sort((a, b) => (b.last?.id || 0) - (a.last?.id || 0));
@@ -293,7 +293,7 @@
         prevFrom = m.from; continue;
       }
       html += `<div class="m-row ${mine ? 'mine' : ''}">${mine ? `<button type="button" class="m-del" data-del="${m.id}" title="Delete for everyone">🗑</button>` : ''}${!mine && !c.dm && prevFrom !== m.from ? `<div class="m-who">${esc(m.from)}</div>` : ''}
-        ${m.gif ? `<span data-mid="${m.id}" title="${when}">${gifMedia(m.gif.id, m.gif.kind, 'm-gif')}</span>` : ''}${m.file ? fileHtml(m, when) : ''}${m.text ? `<div class="bub${m.file ? ' cap' : ''}${!m.file && bigEmoji(m.text) ? ' big' : ''}" title="${when}">${richText(m.text)}</div>` : ''}</div>`;
+        ${m.gif ? `<span data-mid="${m.id}" title="${when}">${gifMedia(m.gif.id, m.gif.kind, 'm-gif')}</span>` : ''}${m.klipy ? klipyMsg(m, when) : ''}${m.file ? fileHtml(m, when) : ''}${m.text ? `<div class="bub${m.file ? ' cap' : ''}${!m.file && bigEmoji(m.text) ? ' big' : ''}" title="${when}">${richText(m.text)}</div>` : ''}</div>`;
       prevFrom = m.from;
     }
     const lastMine = [...list].reverse().find(m => m.from === me.username && !m.event && !m.call);
@@ -1346,8 +1346,8 @@
       </button>`).join('')
       : `<div class="who" style="grid-column:1/-1;padding:16px;text-align:center">${el('gifQ').value || gifCat ? 'No GIFs ' + (gifCat ? 'in this category' : 'with that tag') + ' yet.' : 'The library is empty.'}<br>Upload one, save one from a chat (⭐ under a picture or video), or make one with your camera.</div>`;
   }
-  el('gifBtn').addEventListener('click', e => { e.stopPropagation(); togglePop('gifPop'); if (!el('gifPop').classList.contains('hidden')) { loadGifs(); el('gifQ').focus(); } });
-  el('gifQ').addEventListener('input', () => { clearTimeout(gifTimer); gifTimer = setTimeout(loadGifs, 250); });
+  el('gifBtn').addEventListener('click', e => { e.stopPropagation(); togglePop('gifPop'); if (!el('gifPop').classList.contains('hidden')) { if (K.src === 'klipy') { if (!el('klipyGrid').children.length) klipyLoad(true); } else loadGifs(); el('gifQ').focus(); } });
+  el('gifQ').addEventListener('input', () => { if (typeof K !== 'undefined' && K.src === 'klipy') return; clearTimeout(gifTimer); gifTimer = setTimeout(loadGifs, 250); });
   el('gifTabs').addEventListener('click', e => {
     const b = e.target.closest('[data-gsort]'); if (!b) return;
     gifSort = b.dataset.gsort; el('gifTabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); loadGifs();
@@ -1375,6 +1375,113 @@
     send({ t: 'gif', conv: M.open, id: tile.dataset.gif });
     togglePop(null);
   });
+  // ---------- KLIPY (an outside GIF service an admin can switch on) ----------
+  // KLIPY's rules: the browser calls its API and loads its media directly, results are shown
+  // in KLIPY's own order in their own grid, and the search box says "Search KLIPY".
+  const K = { on: false, src: 'lib', q: '', cat: '', page: 0, more: false, busy: false, cats: null, seq: 0 };
+  const klipyApi = path => `https://api.klipy.com/api/v1/${encodeURIComponent(me.klipy.key)}/gifs/${path}`;
+  // KLIPY's category names, shown with the same labels as the library's matching categories
+  const KLIPY_LABEL = {
+    'hello': '👋 Hello',
+    'lol': '😂 LOL',
+    'happy birthday': '🎂 Happy Birthday',
+    'thank you': '🙏 Thank You',
+    'excited': '🤩 Excited',
+    'yes': '✅ Yes',
+    'no': '❌ No',
+    'sorry': '😔 Sorry',
+    'happy': '😀 Happy',
+    'sad': '😢 Sad',
+    'thumbs up': '👍 Thumbs Up',
+    'scared': '😱 Scared',
+  };
+  const klipyLabel = name => KLIPY_LABEL[name.toLowerCase()] || name.charAt(0).toUpperCase() + name.slice(1);
+  const klipyLocale = () => ((navigator.language || 'en-US').split('-')[1] || 'us').toLowerCase();
+  function klipyMsg(m, when) {
+    const k = m.klipy;
+    if (!K.on) return `<div class="m-klipy-off" title="${when}">🎞 A KLIPY GIF (KLIPY is switched off on this server)</div>`;
+    const media = k.kind === 'video'
+      ? `<video class="m-gif" src="${esc(k.url)}" autoplay loop muted playsinline preload="auto"></video>`
+      : `<img class="m-gif" src="${esc(k.url)}" alt="GIF" loading="lazy">`;
+    return `<span data-mid="${m.id}" title="${when} · via KLIPY">${media}</span>`;
+  }
+  function setSrc(src) {
+    K.src = src;
+    el('gifSrc').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.src === src));
+    const k = src === 'klipy';
+    for (const id of ['gifTabs', 'gifCats', 'gifGrid', 'gifAdd', 'gifMake', 'gifInfo']) el(id).classList.toggle('hidden', k);
+    for (const id of ['klipyCats', 'klipyGrid', 'klipyBy']) el(id).classList.toggle('hidden', !k);
+    el('gifQ').placeholder = k ? 'Search KLIPY' : 'Search GIFs by tag…';
+    el('gifQ').value = k ? K.q : '';
+    if (k) { klipyCats(); if (!el('klipyGrid').children.length) klipyLoad(true); } else loadGifs();
+  }
+  async function klipyCats() {
+    if (K.cats) return;
+    K.cats = [];
+    try {
+      const r = await (await fetch(klipyApi('categories') + '?locale=' + encodeURIComponent((navigator.language || 'en-US').replace('-', '_')))).json();
+      // a short list, without the kissy/lovey/dancing ones
+      K.cats = (r.data?.categories || []).filter(c => !/kiss|love|dance|danc/i.test(c.category + ' ' + c.query)).slice(0, 12);
+    } catch { /* categories are optional */ }
+    el('klipyCats').innerHTML = `<button type="button" data-kcat="" class="on">🔥 Trending</button>` +
+      K.cats.map(c => `<button type="button" data-kcat="${esc(c.query)}">${esc(klipyLabel(c.category))}</button>`).join('');
+  }
+  async function klipyLoad(fresh) {
+    if (K.busy && !fresh) return;
+    const seq = ++K.seq, grid = el('klipyGrid');
+    if (fresh) { K.page = 0; K.more = false; grid.innerHTML = '<div class="k-more">Loading…</div>'; grid.scrollTop = 0; }
+    K.busy = true;
+    const q = K.q || K.cat, page = K.page + 1;
+    const params = new URLSearchParams({ page, per_page: 24, customer_id: me.klipy.customer_id, locale: klipyLocale(), content_filter: me.klipy.filter || 'medium', format_filter: 'webp,gif' });
+    if (q) params.set('q', q);
+    let r;
+    try { r = await (await fetch(klipyApi(q ? 'search' : 'trending') + '?' + params)).json(); }
+    catch { if (seq === K.seq) { K.busy = false; grid.innerHTML = '<div class="k-more">Couldn\'t reach KLIPY.</div>'; } return; }
+    if (seq !== K.seq) return; // a newer search started
+    K.busy = false;
+    if (!r.result) { grid.innerHTML = `<div class="k-more">KLIPY: ${esc(r.errors?.message?.[0] || 'something went wrong')}</div>`; return; }
+    const items = (r.data?.data || []).filter(x => (x.type || 'gif') === 'gif' && x.file);
+    K.page = page; K.more = !!r.data?.has_next;
+    grid.querySelector('.k-more')?.remove();
+    const pick = (f, size) => f[size]?.webp || f[size]?.gif;
+    grid.insertAdjacentHTML('beforeend', items.map(x => {
+      const thumb = pick(x.file, 'sm') || pick(x.file, 'md'), full = pick(x.file, 'md') || pick(x.file, 'hd') || thumb;
+      if (!thumb || !full) return '';
+      return `<button type="button" class="gif-tile" data-kslug="${esc(x.slug)}" data-kurl="${esc(full.url)}" data-kw="${full.width || 0}" data-kh="${full.height || 0}" title="${esc(x.title || '')}">
+        <img src="${esc(thumb.url)}" alt="${esc(x.title || 'GIF')}" loading="lazy"></button>`;
+    }).join(''));
+    if (!grid.children.length) grid.innerHTML = `<div class="k-more">Nothing on KLIPY for “${esc(q)}”.</div>`;
+    else if (K.more) grid.insertAdjacentHTML('beforeend', '<div class="k-more">…</div>');
+  }
+  function klipyInit() { // after /api/me has loaded
+    K.on = !!me.klipy;
+    if (!K.on) return;
+    el('gifSrc').classList.remove('hidden');
+    el('gifSrc').addEventListener('click', e => { const b = e.target.closest('[data-src]'); if (b && b.dataset.src !== K.src) setSrc(b.dataset.src); });
+    el('gifQ').addEventListener('input', () => {
+      if (K.src !== 'klipy') return;
+      K.q = el('gifQ').value.trim(); clearTimeout(K.t); K.t = setTimeout(() => klipyLoad(true), 350);
+    });
+    el('klipyCats').addEventListener('click', e => {
+      const b = e.target.closest('[data-kcat]'); if (!b) return;
+      K.cat = b.dataset.kcat; K.q = ''; el('gifQ').value = '';
+      el('klipyCats').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); klipyLoad(true);
+    });
+    // one sideways-scrolling row of categories: let the mouse wheel scroll it too
+    el('klipyCats').addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el('klipyCats').scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+    el('klipyGrid').addEventListener('scroll', e => {
+      const g = e.target; if (K.more && !K.busy && g.scrollTop + g.clientHeight > g.scrollHeight - 200) klipyLoad(false);
+    });
+    el('klipyGrid').addEventListener('click', e => {
+      const t = e.target.closest('[data-kslug]'); if (!t) return;
+      if (!M.open) return toast('Open a chat first');
+      send({ t: 'klipy', conv: M.open, slug: t.dataset.kslug, url: t.dataset.kurl, kind: 'image', w: +t.dataset.kw, h: +t.dataset.kh });
+      // tell KLIPY it was shared (their analytics/personalisation; anonymous id only)
+      fetch(klipyApi('share/' + encodeURIComponent(t.dataset.kslug)), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customer_id: me.klipy.customer_id, q: K.q || K.cat || '' }) }).catch(() => {});
+      togglePop(null);
+    });
+  }
   // Measure a picture/clip (for layout) before adding it.
   const mediaSize = (blob, video) => new Promise(res => {
     const url = URL.createObjectURL(blob), m = document.createElement(video ? 'video' : 'img');
@@ -1581,6 +1688,7 @@
   // ---------- start ----------
   (async function boot() {
     while (!me) await sleep(50);
+    klipyInit();
     el('mpWho').textContent = POPOUT ? ' · ' + me.username : '';
     M.open = localStorage.getItem('msgrOpenConv') || '';
     applyPanel();
