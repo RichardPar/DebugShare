@@ -1,4 +1,4 @@
-<p align="center"><img src="static/logo.svg" width="160" alt="DebugShare logo"></p>
+<p align="center"><img src="docs/logo.png" width="160" alt="DebugShare logo"></p>
 
 <h1 align="center">DebugShare</h1>
 
