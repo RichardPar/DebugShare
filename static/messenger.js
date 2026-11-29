@@ -50,6 +50,9 @@
     if (m.call) return callText(m);
     if (m.event) return `${m.from} ${m.event}`;
     const who = m.from === me.username ? 'You: ' : '';
+    if (m.deleted) return who + '🪦 Message deleted';
+    if (m.gif) return who + '🎞 GIF';
+    if (m.fx) return who + (m.fx === 'nudge' ? '📳 Nudge!' : '✨ Wink: ' + (WINKS[m.fx.split(':')[1]]?.[0] || ''));
     if (m.file) return who + ({ image: '📷 Photo', video: '🎬 Video', audio: '🎵 Audio' }[m.file.kind] || '📎 ' + m.file.name);
     return who + m.text.replace(/\s+/g, ' ');
   }
@@ -66,6 +69,13 @@
       const t = toneCtx.currentTime + t0; o.start(t); g.gain.setTargetAtTime(0, t + d - 0.03, 0.01); o.stop(t + d);
     };
     if (pattern === 'blip') return beep(880, 0, 0.09, 0.05);
+    if (pattern === 'nudge') { // a buzzy rattle
+      const o = toneCtx.createOscillator(), g = toneCtx.createGain(); o.type = 'sawtooth'; o.frequency.value = 70; g.gain.value = 0.07;
+      o.connect(g).connect(toneCtx.destination); const t = toneCtx.currentTime; o.start(t);
+      for (let i = 0; i < 7; i++) g.gain.setValueAtTime(i % 2 ? 0.0 : 0.07, t + i * 0.1);
+      g.gain.setValueAtTime(0, t + 0.7); o.stop(t + 0.72); return;
+    }
+    if (pattern === 'wink') { [660, 880, 990, 1320].forEach((f, i) => beep(f, i * 0.09, 0.12, 0.04)); return; }
     const once = pattern === 'ring' ? () => { beep(880, 0, 0.18); beep(1100, 0.22, 0.18); beep(880, 0.6, 0.18); beep(1100, 0.82, 0.18); }
                                     : () => { beep(440, 0, 1, 0.04); beep(480, 0, 1, 0.04); };
     once(); toneTimer = setInterval(once, pattern === 'ring' ? 2500 : 3000);
@@ -101,6 +111,7 @@
   function onMsg(m) {
     switch (m.t) {
       case 'chat': return onChat(m.msg);
+      case 'chat_update': return onChatUpdate(m.msg);
       case 'typing': {
         (M.typing[m.conv] ||= {})[m.from] = Date.now() + 4000;
         if (m.conv === M.open) renderTyping();
@@ -141,12 +152,24 @@
       if (watching) markRead(msg.conv);
       else {
         c.unread = (c.unread || 0) + 1;
-        if (!msg.call) { tone('blip'); notify(c.dm ? msg.from : `${msg.from} in ${c.title}`, (msg.file ? preview({ ...msg, from: '' }) : msg.text).slice(0, 140), 'msg-' + msg.conv); }
+        if (!msg.call && !msg.fx) { tone('blip'); notify(c.dm ? msg.from : `${msg.from} in ${c.title}`, (msg.file ? preview({ ...msg, from: '' }) : msg.text).slice(0, 140), 'msg-' + msg.conv); }
       }
     }
     M.convs.sort((a, b) => (b.last?.id || 0) - (a.last?.id || 0));
     renderSide(); renderBadge();
+    if (msg.fx) playFx(msg);
     if (msg.conv === M.open) { renderMsgs(mine); renderTyping(); }
+  }
+
+  // A message changed in place (so far: its sender deleted it).
+  function onChatUpdate(msg) {
+    const c = conv(msg.conv);
+    if (!c) return;
+    const list = M.msgs[msg.conv], i = list ? list.findIndex(x => x.id === msg.id) : -1;
+    if (i >= 0) list[i] = msg;
+    if (c.last?.id === msg.id) c.last = msg;
+    renderSide();
+    if (msg.conv === M.open) renderMsgs(false);
   }
 
   // ---------- side panel ----------
@@ -257,11 +280,20 @@
       const d = new Date(m.time * 1000).toDateString();
       if (d !== day) { day = d; prevFrom = ''; html += `<div class="m-day">${new Date(m.time * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</div>`; }
       if (m.event) { html += `<div class="m-ev">${esc(m.from === me.username ? 'You' : m.from)} ${esc(m.event)} · ${hhmm(m.time)}</div>`; prevFrom = ''; continue; }
+      if (m.fx) {
+        const k = m.fx.startsWith('wink:') ? m.fx.slice(5) : '';
+        html += `<div class="m-ev fx">${esc(fxText(m))} · ${hhmm(m.time)}${k ? ` <button type="button" data-replay="${esc(k)}">▶ replay</button>` : ''}</div>`;
+        prevFrom = ''; continue;
+      }
       if (m.call) { html += `<div class="m-ev" title="${esc(m.call.reason)}">${esc(callText(m))} · ${hhmm(m.time)}</div>`; prevFrom = ''; continue; }
       const mine = m.from === me.username;
       const when = esc(new Date(m.time * 1000).toLocaleString());
-      html += `<div class="m-row ${mine ? 'mine' : ''}">${!mine && !c.dm && prevFrom !== m.from ? `<div class="m-who">${esc(m.from)}</div>` : ''}
-        ${m.file ? fileHtml(m, when) : ''}${m.text ? `<div class="bub${m.file ? ' cap' : ''}" title="${when}">${linkify(m.text)}</div>` : ''}</div>`;
+      if (m.deleted) {
+        html += `<div class="m-row ${mine ? 'mine' : ''}">${!mine && !c.dm && prevFrom !== m.from ? `<div class="m-who">${esc(m.from)}</div>` : ''}<div class="bub gone" title="${when}">🪦 ${mine ? 'You deleted this message' : 'This message was deleted'}</div></div>`;
+        prevFrom = m.from; continue;
+      }
+      html += `<div class="m-row ${mine ? 'mine' : ''}">${mine ? `<button type="button" class="m-del" data-del="${m.id}" title="Delete for everyone">🗑</button>` : ''}${!mine && !c.dm && prevFrom !== m.from ? `<div class="m-who">${esc(m.from)}</div>` : ''}
+        ${m.gif ? `<span data-mid="${m.id}" title="${when}">${gifMedia(m.gif.id, m.gif.kind, 'm-gif')}</span>` : ''}${m.file ? fileHtml(m, when) : ''}${m.text ? `<div class="bub${m.file ? ' cap' : ''}${!m.file && bigEmoji(m.text) ? ' big' : ''}" title="${when}">${richText(m.text)}</div>` : ''}</div>`;
       prevFrom = m.from;
     }
     const lastMine = [...list].reverse().find(m => m.from === me.username && !m.event && !m.call);
@@ -306,8 +338,8 @@
   const fileUrl = m => `/api/chat/${encodeURIComponent(m.conv)}/file/${m.id}`;
   function fileHtml(m, when) {
     const f = m.file, url = fileUrl(m), dl = `${url}?download=1`, label = `${esc(f.name)} · ${fmtSize(f.size)}`;
-    if (f.kind === 'image') return `<a href="${url}" target="_blank" rel="noopener" data-mid="${m.id}" title="${when}"><img class="m-img" src="${url}" alt="${esc(f.name)}" loading="lazy"></a>`;
-    if (f.kind === 'video') return `<video class="m-vid" data-mid="${m.id}" src="${url}" controls preload="metadata" playsinline title="${when}"></video><a class="m-dl" href="${dl}">⬇ ${label}</a>`;
+    if (f.kind === 'image') return `<a href="${url}" target="_blank" rel="noopener" data-mid="${m.id}" title="${when}"><img class="m-img" src="${url}" alt="${esc(f.name)}" loading="lazy"></a><span class="m-dl"><a class="m-dl" href="${dl}">⬇ ${label}</a> · <a class="m-dl" href="#" data-meme="${url}" title="Make a meme from this picture">😂 Meme</a> · <a class="m-dl" href="#" data-savegif="${m.id}" title="Save to the shared GIF library">⭐ GIF</a></span>`;
+    if (f.kind === 'video') return `<video class="m-vid" data-mid="${m.id}" src="${url}" controls preload="metadata" playsinline title="${when}"></video><span class="m-dl"><a class="m-dl" href="${dl}">⬇ ${label}</a>${f.size <= 8 << 20 ? ` · <a class="m-dl" href="#" data-savegif="${m.id}" title="Save to the shared GIF library (silent loop)">⭐ GIF</a>` : ''}</span>`;
     if (f.kind === 'audio') return `<audio data-mid="${m.id}" src="${url}" controls preload="none" title="${when}"></audio><a class="m-dl" href="${dl}">⬇ ${label}</a>`;
     return `<a class="m-file" href="${dl}" title="${when}">📄 <span>${esc(f.name)}</span><small>${fmtSize(f.size)}</small></a>`;
   }
@@ -1089,6 +1121,365 @@
     renderHead();
   }
   window.addEventListener('beforeunload', () => { if (C?.id) send({ t: 'leave', id: C.id }); });
+
+
+  // =====================================================================
+  //          emoji, classic emoticons, nudges, winks and memes
+  // =====================================================================
+  const EMOJI = {
+    '😀': '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 🤥 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 ☠️ 💩 🤡 👹 👻 👽 🤖 😺 😸 😹 😻 😼 😽 🙀 😿 😾',
+    '👍': '👋 🤚 ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 ✍️ 💪 🦾 🧠 👀 👁️ 👅 👄 🫶 🙋 🙅 🙆 🤷 🤦 🙇 💁 🧑‍💻 🧑‍🔧 🧑‍🔬 🕵️ 🥷 🧙 🦸 🧟',
+    '❤️': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 💋 💯 💢 💥 💫 💦 💨 💬 💭 💤 ✨ ⭐ 🌟 🔥 🎉 🎊',
+    '🐶': '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🐛 🦋 🐌 🐞 🐜 🕷️ 🐢 🐍 🦎 🐙 🦑 🦀 🐠 🐟 🐬 🐳 🦈 🐊 🐘 🦒 🐑 🐐 🐕 🐈 🐇 🦔 🌵 🌲 🌴 🌱 🍀 🍁 🍄 🌷 🌹 🌻 🌸 🌈 ☀️ ⛅ 🌧️ ⛈️ ❄️ ☃️ 🌙 ⚡ 🌊',
+    '🍕': '🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🥑 🍆 🥔 🥕 🌽 🌶️ 🥦 🧄 🍞 🥐 🧀 🥚 🍳 🥓 🥩 🍗 🌭 🍔 🍟 🍕 🥪 🌮 🌯 🥗 🍝 🍜 🍲 🍛 🍣 🍱 🥟 🍤 🍙 🍦 🍩 🍪 🎂 🍰 🧁 🍫 🍬 🍭 🍿 ☕ 🍵 🧃 🥤 🍺 🍻 🥂 🍷 🥃 🍸 🍹',
+    '⚽': '⚽ 🏀 🏈 ⚾ 🎾 🏐 🏉 🎱 🏓 🏸 🏒 ⛳ 🏹 🎣 🥊 🛹 ⛸️ 🎿 🏂 🏋️ 🚴 🏆 🥇 🎮 🕹️ 🎲 ♟️ 🎯 🎳 🎸 🎹 🎺 🎻 🥁 🎤 🎧 🎬 🎨 🚗 🚕 🚌 🏎️ 🚓 🚑 🚒 🚚 🚜 🏍️ 🚲 🛴 ✈️ 🚀 🛸 🚁 ⛵ 🚢 🚂 🗺️ 🏠 🏢 🏰 🗽 🌋 🏖️ 🏕️',
+    '💡': '💡 🔦 🔌 🔋 💻 🖥️ ⌨️ 🖱️ 🖨️ 📱 ☎️ 📞 📟 📺 📻 🎙️ ⏱️ ⏰ ⌛ ⏳ 📡 🛰️ 🔧 🔨 🪛 ⚙️ 🔩 🧰 🧲 🧪 🔬 🔭 💾 💿 🧮 🔍 🔒 🔓 🔑 🛠️ 📦 📧 ✉️ 📝 📎 📌 📍 ✂️ 🗑️ 📁 📂 📅 📈 📉 📊 📋 📚 🔖 🏷️ 💰 💵 💳 🎁 🎈 🎀 🪄 🧸 🔔 📣',
+    '✅': '✅ ☑️ ✔️ ❌ ❎ ⚠️ 🚫 ⛔ 🛑 ❗ ❓ ‼️ ⁉️ ♻️ 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪ 🟥 🟩 🟦 ⬛ ⬜ ▶️ ⏸️ ⏹️ ⏺️ ⏭️ ⏮️ 🔁 🔀 ➡️ ⬅️ ⬆️ ⬇️ ↗️ ↘️ 🔼 🔽 ➕ ➖ ✖️ ➗ ♾️ #️⃣ 0️⃣ 1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣ 🔟 🆗 🆕 🆘 🆙 🔝 🏁 🚩 🏳️ 🏴',
+  };
+  let emojiTab = localStorage.getItem('emojiRecent') ? '🕘' : '😀';
+  const recentEmoji = () => { try { return JSON.parse(localStorage.getItem('emojiRecent') || '[]'); } catch { return []; } };
+  function renderEmoji() {
+    const tabs = ['🕘', ...Object.keys(EMOJI)];
+    el('emojiTabs').innerHTML = tabs.map(t => `<button type="button" data-tab="${t}" class="${t === emojiTab ? 'on' : ''}" title="${t === '🕘' ? 'Recently used' : ''}">${t}</button>`).join('');
+    const list = emojiTab === '🕘' ? recentEmoji() : EMOJI[emojiTab].split(' ');
+    el('emojiGrid').innerHTML = list.length ? list.map(e => `<button type="button" data-emoji="${e}">${e}</button>`).join('') : '<div class="who" style="grid-column:1/-1;padding:10px">Emoji you use will show up here.</div>';
+  }
+  function insertText(t) {
+    const ta = el('msgText'), s = ta.selectionStart ?? ta.value.length, e = ta.selectionEnd ?? s;
+    ta.value = ta.value.slice(0, s) + t + ta.value.slice(e);
+    ta.selectionStart = ta.selectionEnd = s + t.length;
+    ta.focus(); autosize();
+  }
+  function togglePop(id) {
+    for (const p of ['emojiPop', 'funPop', 'gifPop']) el(p).classList.toggle('hidden', p !== id || !el(p).classList.contains('hidden'));
+    // sit just above the composer, however tall it is (it wraps when narrow and grows with long text)
+    if (id) el(id).style.bottom = (el('sendForm').offsetHeight + 8) + 'px';
+    if (id === 'emojiPop' && !el('emojiPop').classList.contains('hidden')) renderEmoji();
+  }
+  el('emojiBtn').addEventListener('click', e => { e.stopPropagation(); togglePop('emojiPop'); });
+  el('funBtn').addEventListener('click', e => { e.stopPropagation(); togglePop('funPop'); });
+  document.addEventListener('click', e => { if (!e.target.closest('.pop')) togglePop(null); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') togglePop(null); });
+  el('emojiTabs').addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (t) { emojiTab = t.dataset.tab; renderEmoji(); } });
+  el('emojiGrid').addEventListener('click', e => {
+    const b = e.target.closest('[data-emoji]'); if (!b) return;
+    insertText(b.dataset.emoji);
+    localStorage.setItem('emojiRecent', JSON.stringify([b.dataset.emoji, ...recentEmoji().filter(x => x !== b.dataset.emoji)].slice(0, 36)));
+  });
+
+  // Classic emoticons typed as text, shown as emoji (the message itself keeps what was typed).
+  const FACES = [[":'(", '😢'], ['</3', '💔'], ['<3', '❤️'], [':-)', '🙂'], [':)', '🙂'], [':-D', '😃'], [':D', '😃'], [';-)', '😉'], [';)', '😉'],
+    [':-(', '🙁'], [':(', '🙁'], [':-P', '😛'], [':P', '😛'], [':p', '😛'], [':-O', '😮'], [':O', '😮'], [':o', '😮'], [':-S', '😕'], [':S', '😕'],
+    [':s', '😕'], [':-|', '😐'], [':|', '😐'], ['8-)', '😎'], ['B-)', '😎'], [':-*', '😘'], [':*', '😘'], [':-$', '😳'], [':$', '😳'],
+    [':-@', '😠'], [':@', '😠'], ['^_^', '😊'], ['^^', '😊'], ['XD', '😆'], ['xD', '😆'], ['o_O', '🤨'], ['O_o', '🤨'], ['-_-', '😑'], [':/', '😕'], [':\\', '😕'], ['>:(', '😠'], ['>:)', '😈'], ['O:)', '😇']];
+  const CODES = { y: '👍', n: '👎', l: '❤️', u: '💔', k: '💋', f: '🌹', w: '🥀', '*': '⭐', c: '☕', b: '🍺', d: '🍸', pi: '🍕', '@': '🐱', '&': '🐶',
+    s: '🌙', '#': '☀️', r: '🌈', e: '📧', o: '⏰', m: '💬', g: '🎁', '^': '🎂', 8: '🎵', i: '💡', ap: '✈️', au: '🚗', mo: '💰', mp: '📱', co: '💻',
+    h: '😎', a: '😇', 6: '😈', cl: '☁️', li: '⚡', um: '☂️', sn: '🐌', tu: '🐢', so: '⚽', ip: '🏝️', st: '🌧️', '?': '❓', '!': '❗', bug: '🐛', fire: '🔥', ok: '👌' };
+  const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const FACE_RE = new RegExp(`(^|\\s)(${FACES.map(f => reEsc(f[0])).join('|')})(?=$|\\s|[.,!?])`, 'g');
+  const FACE_MAP = Object.fromEntries(FACES);
+  const emoticonize = t => t.replace(/\(([a-z0-9]{1,4}|[*@&#^?!])\)/gi, (m, k) => CODES[k.toLowerCase()] || m)
+                            .replace(FACE_RE, (m, pre, f) => pre + FACE_MAP[f]);
+  const URL_RE = /\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g;
+  // Text → safe HTML: links clickable, emoticons as emoji, everything else escaped.
+  function richText(t) {
+    let out = '', last = 0;
+    for (const m of t.matchAll(URL_RE)) {
+      out += esc(emoticonize(t.slice(last, m.index)));
+      const u = esc(m[0]);
+      out += `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`;
+      last = m.index + m[0].length;
+    }
+    return out + esc(emoticonize(t.slice(last)));
+  }
+  const segmenter = 'Segmenter' in Intl ? new Intl.Segmenter() : null;
+  // A message of just 1–4 emoji is shown big, without a bubble.
+  function bigEmoji(t) {
+    const s = emoticonize(t).trim();
+    if (!s || s.length > 40 || !/^[\p{Extended_Pictographic}\p{Emoji_Component}‍️\s]+$/u.test(s) || /^[\d#*\s]+$/.test(s)) return false;
+    const n = segmenter ? [...segmenter.segment(s.replace(/\s/g, ''))].length : 1;
+    return n <= 4;
+  }
+
+  // ---------- nudges & winks ----------
+  const WINKS = { hearts: ['Hearts', ['❤️', '💖', '💕', '💗', '💘'], 'up'], confetti: ['Confetti', ['🎉', '🎊', '✨', '🥳'], 'down'],
+    laugh: ['Laugh', ['😂', '🤣', '😆', '😹'], 'down'], fire: ['Fire', ['🔥', '🔥', '💥'], 'up'], clap: ['Applause', ['👏', '👏', '🙌'], 'up'],
+    // kiss: no longer offered, kept so older kiss winks in history still show and replay
+    kiss: ['Kiss', ['💋', '😘', '😚', '💕'], 'up'], party: ['Party', ['🥳', '🎈', '🎂', '🎁', '🎉'], 'up'] };
+  function fxText(m) {
+    const mine = m.from === me.username, who = mine ? 'You' : m.from;
+    if (m.fx === 'nudge') return mine ? 'You sent a nudge! 📳' : `${m.from} sent ${conv(m.conv)?.dm ? 'you ' : ''}a nudge! 📳`;
+    const w = WINKS[m.fx.split(':')[1]];
+    return `✨ ${who} sent a wink: ${w ? w[0] + ' ' + w[1][0] : ''}`;
+  }
+  function sendFx(fx) { togglePop(null); if (M.open) send({ t: 'fx', conv: M.open, fx }); }
+  el('funPop').addEventListener('click', e => { const b = e.target.closest('[data-fx]'); if (b) sendFx(b.dataset.fx); });
+  function playWink(kind) {
+    const w = WINKS[kind]; if (!w) return;
+    const layer = el('fxLayer'), h = layer.clientHeight + 120;
+    for (let i = 0; i < 34; i++) {
+      const p = document.createElement('span');
+      p.className = 'fx-p' + (w[2] === 'down' ? ' down' : '');
+      p.textContent = w[1][i % w[1].length];
+      p.style.left = Math.random() * 92 + '%';
+      p.style.fontSize = 22 + Math.random() * 30 + 'px';
+      p.style.setProperty('--dx', (Math.random() * 120 - 60) + 'px');
+      p.style.setProperty('--h', h + 'px');
+      p.style.setProperty('--rot', (Math.random() * 80 - 40) + 'deg');
+      p.style.setProperty('--t', (2.2 + Math.random() * 1.4) + 's');
+      p.style.setProperty('--d', (Math.random() * 1.1) + 's');
+      layer.append(p);
+      setTimeout(() => p.remove(), 5000);
+    }
+    tone('wink');
+  }
+  function nudgeShake() {
+    panel.classList.remove('nudging'); void panel.offsetWidth; panel.classList.add('nudging');
+    setTimeout(() => panel.classList.remove('nudging'), 800);
+    tone('nudge');
+  }
+  // Called for effects arriving live (not when scrolling through history).
+  function playFx(msg) {
+    const mine = msg.from === me.username;
+    if (msg.fx === 'nudge') {
+      if (!mine && !POPOUT && !popoutAlive()) openPanel(msg.conv); // a nudge pops the conversation open
+      else if (!mine && POPOUT) show(msg.conv);
+      if (visible()) nudgeShake();
+      if (!mine) notify(`${msg.from} sent you a nudge! 📳`, conv(msg.conv)?.title || '', 'nudge');
+    } else if (visible() && msg.conv === M.open) playWink(msg.fx.split(':')[1]);
+  }
+  el('msgs').addEventListener('click', e => { const b = e.target.closest('[data-replay]'); if (b) playWink(b.dataset.replay); });
+  el('msgs').addEventListener('click', async e => {
+    const b = e.target.closest('[data-del]'); if (!b) return;
+    e.preventDefault();
+    if (!confirm('Delete this message for everyone?')) return;
+    try { await api('DELETE', `/api/chat/${encodeURIComponent(M.open)}/msg/${encodeURIComponent(b.dataset.del)}`); }
+    catch (err) { toast(err.message); }
+  });
+
+  // ---------- meme maker ----------
+  const MEME_BGS = ['#1d1f24', ['#3b6ef5', '#9b4dff'], '#e2533c', ['#11998e', '#38ef7d'], '#f5f5f5'];
+  const memeState = { img: null, bg: MEME_BGS[0] };
+  el('memeBgs').innerHTML = MEME_BGS.map((b, i) => `<button type="button" class="swatch" data-bg="${i}" style="background:${Array.isArray(b) ? `linear-gradient(135deg, ${b[0]}, ${b[1]})` : b}"></button>`).join('');
+  function openMeme(img) {
+    togglePop(null);
+    memeState.img = img || null; memeState.bg = MEME_BGS[0];
+    el('memeTop').value = ''; el('memeBottom').value = '';
+    drawMeme(); el('memeDlg').showModal(); el('memeTop').focus();
+  }
+  function memeLines(ctx, text, maxW) {
+    const words = text.split(/\s+/).filter(Boolean), lines = [];
+    let line = '';
+    for (const w of words) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+    if (line) lines.push(line);
+    return lines;
+  }
+  function drawCaption(ctx, text, w, h, top) {
+    text = text.trim().toUpperCase(); if (!text) return;
+    let size = Math.round(w / 8), lines;
+    for (; size > 12; size -= 2) {
+      ctx.font = `900 ${size}px Impact, Haettenschweiler, 'Anton', 'Arial Narrow Bold', 'Arial Black', sans-serif`;
+      lines = memeLines(ctx, text, w * 0.92);
+      if (lines.length <= 3 && lines.every(l => ctx.measureText(l).width <= w * 0.94)) break;
+    }
+    ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.miterLimit = 2;
+    ctx.lineWidth = Math.max(2, size / 7); ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+    const lh = size * 1.05, pad = size * 0.25;
+    lines.forEach((l, i) => {
+      const y = top ? pad + size + i * lh : h - pad - (lines.length - 1 - i) * lh;
+      ctx.strokeText(l, w / 2, y); ctx.fillText(l, w / 2, y);
+    });
+  }
+  function drawMeme() {
+    const cv = el('memeCanvas'), img = memeState.img;
+    let w = 800, h = 600;
+    if (img) { const s = Math.min(1, 1200 / img.width, 1200 / img.height); w = Math.round(img.width * s); h = Math.round(img.height * s); }
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d');
+    if (img) ctx.drawImage(img, 0, 0, w, h);
+    else if (Array.isArray(memeState.bg)) { const g = ctx.createLinearGradient(0, 0, w, h); g.addColorStop(0, memeState.bg[0]); g.addColorStop(1, memeState.bg[1]); ctx.fillStyle = g; ctx.fillRect(0, 0, w, h); }
+    else { ctx.fillStyle = memeState.bg; ctx.fillRect(0, 0, w, h); }
+    drawCaption(ctx, el('memeTop').value, w, h, true);
+    drawCaption(ctx, el('memeBottom').value, w, h, false);
+  }
+  async function memeFromBlob(blob) {
+    try { memeState.img = await createImageBitmap(blob); drawMeme(); } catch { toast("Couldn't read that image"); }
+  }
+  el('memeBtn').addEventListener('click', () => openMeme(null));
+  el('memePick').addEventListener('click', () => el('memeFile').click());
+  el('memeFile').addEventListener('change', () => { const f = el('memeFile').files[0]; el('memeFile').value = ''; if (f) memeFromBlob(f); });
+  el('memeBgs').addEventListener('click', e => { const b = e.target.closest('[data-bg]'); if (b) { memeState.img = null; memeState.bg = MEME_BGS[b.dataset.bg]; drawMeme(); } });
+  el('memeDlg').addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f) { e.preventDefault(); memeFromBlob(f); } });
+  for (const id of ['memeTop', 'memeBottom']) el(id).addEventListener('input', drawMeme);
+  el('memeCancel').addEventListener('click', () => el('memeDlg').close());
+  el('memeSend').addEventListener('click', () => {
+    if (!el('memeTop').value.trim() && !el('memeBottom').value.trim()) return toast('Add some text first');
+    el('memeCanvas').toBlob(b => {
+      if (!b) return toast("Couldn't make the image");
+      el('memeDlg').close();
+      sendFiles([new File([b], `meme-${stamp()}.jpg`, { type: 'image/jpeg' })]);
+    }, 'image/jpeg', 0.9);
+  });
+  // "😂 Meme" under any photo in the chat: start a meme from it.
+  el('msgs').addEventListener('click', async e => {
+    const a = e.target.closest('[data-meme]'); if (!a) return;
+    e.preventDefault();
+    try { const r = await fetch(a.dataset.meme); if (!r.ok) throw 0; openMeme(null); await memeFromBlob(await r.blob()); } catch { toast("Couldn't load that image"); }
+  });
+
+
+  // ---------- the GIF library (our own little GIPHY) ----------
+  let gifSort = 'popular', gifCat = '', gifTimer = null;
+  // category tags (from the chips) aren't repeated in each tile's caption
+  const gifCats = new Set([...document.querySelectorAll('#gifCats [data-gcat]')].map(b => b.dataset.gcat).filter(Boolean));
+  const gifUrl = id => `/api/gifs/${encodeURIComponent(id)}`;
+  const gifMedia = (id, kind, cls = '') => kind === 'video'
+    ? `<video class="${cls}" src="${gifUrl(id)}" autoplay loop muted playsinline preload="auto"></video>`
+    : `<img class="${cls}" src="${gifUrl(id)}" alt="GIF" loading="lazy">`;
+  async function loadGifs() {
+    let r;
+    try { r = await api('GET', `/api/gifs?sort=${gifSort}&cat=${encodeURIComponent(gifCat)}&q=${encodeURIComponent(el('gifQ').value)}`); } catch (e) { return toast(e.message); }
+    el('gifInfo').textContent = `${r.count} GIFs · ${fmtSize(r.bytes)} of ${fmtSize(r.cap)}`;
+    el('gifGrid').innerHTML = r.items.length ? r.items.map(g => `<button type="button" class="gif-tile" data-gif="${esc(g.id)}" title="${esc(g.tags.join(', '))}${g.owner ? ' · added by ' + esc(g.owner) : ''}">
+        ${gifMedia(g.id, g.kind)}<span class="gt">${esc((g.tags.filter(t => !gifCats.has(t)).slice(0, 3).join(' ')) || g.tags[0])}</span>
+        ${g.owner === me.username || me.admin ? `<span class="gx"><span data-gtag="${esc(g.id)}" data-tags="${esc(g.tags.join(', '))}" title="Edit tags">✎</span><span data-gdel="${esc(g.id)}" title="Delete from the library">✕</span></span>` : ''}
+      </button>`).join('')
+      : `<div class="who" style="grid-column:1/-1;padding:16px;text-align:center">${el('gifQ').value || gifCat ? 'No GIFs ' + (gifCat ? 'in this category' : 'with that tag') + ' yet.' : 'The library is empty.'}<br>Upload one, save one from a chat (⭐ under a picture or video), or make one with your camera.</div>`;
+  }
+  el('gifBtn').addEventListener('click', e => { e.stopPropagation(); togglePop('gifPop'); if (!el('gifPop').classList.contains('hidden')) { loadGifs(); el('gifQ').focus(); } });
+  el('gifQ').addEventListener('input', () => { clearTimeout(gifTimer); gifTimer = setTimeout(loadGifs, 250); });
+  el('gifTabs').addEventListener('click', e => {
+    const b = e.target.closest('[data-gsort]'); if (!b) return;
+    gifSort = b.dataset.gsort; el('gifTabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); loadGifs();
+  });
+  el('gifCats').addEventListener('click', e => {
+    const b = e.target.closest('[data-gcat]'); if (!b) return;
+    gifCat = b.dataset.gcat; el('gifCats').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); loadGifs();
+  });
+  el('gifGrid').addEventListener('click', async e => {
+    const del = e.target.closest('[data-gdel]'), tag = e.target.closest('[data-gtag]');
+    if (del) {
+      e.stopPropagation();
+      if (!confirm('Delete this GIF from the library for everyone?')) return;
+      try { await api('DELETE', gifUrl(del.dataset.gdel)); loadGifs(); } catch (err) { toast(err.message); }
+      return;
+    }
+    if (tag) {
+      e.stopPropagation();
+      const t = prompt('Tags (comma or space separated):', tag.dataset.tags); if (t == null) return;
+      try { await api('PUT', gifUrl(tag.dataset.gtag), { tags: t }); loadGifs(); } catch (err) { toast(err.message); }
+      return;
+    }
+    const tile = e.target.closest('[data-gif]'); if (!tile) return;
+    if (!M.open) return toast('Open a chat first');
+    send({ t: 'gif', conv: M.open, id: tile.dataset.gif });
+    togglePop(null);
+  });
+  // Measure a picture/clip (for layout) before adding it.
+  const mediaSize = (blob, video) => new Promise(res => {
+    const url = URL.createObjectURL(blob), m = document.createElement(video ? 'video' : 'img');
+    const done = (w, h) => { URL.revokeObjectURL(url); res([w || 0, h || 0]); };
+    if (video) { m.onloadedmetadata = () => done(m.videoWidth, m.videoHeight); } else { m.onload = () => done(m.naturalWidth, m.naturalHeight); }
+    m.onerror = () => done(0, 0); m.src = url;
+  });
+  async function addGif(blob, tags) {
+    const [w, h] = await mediaSize(blob, blob.type.startsWith('video/'));
+    const r = await fetch(`/api/gifs?tags=${encodeURIComponent(tags)}&w=${w}&h=${h}`, { method: 'POST', body: blob });
+    let j = {}; try { j = await r.json(); } catch {}
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+  el('gifAdd').addEventListener('click', () => el('gifFile').click());
+  el('gifFile').addEventListener('change', async () => {
+    const f = el('gifFile').files[0]; el('gifFile').value = ''; if (!f) return;
+    const tags = prompt(`Tags for “${f.name}” (so people can find it):`, f.name.replace(/\.[^.]+$/, '').replace(/[_.-]+/g, ' ')); if (tags == null) return;
+    try { await addGif(f, tags); toast('Added to the GIF library'); gifSort = 'mine'; el('gifTabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.gsort === 'mine')); loadGifs(); }
+    catch (e) { toast(e.message); }
+  });
+  // "⭐ GIF" under pictures/videos in a chat: keep it in the library.
+  el('msgs').addEventListener('click', async e => {
+    const a = e.target.closest('[data-savegif]'); if (!a) return;
+    e.preventDefault();
+    const tags = prompt('Save to the GIF library – tags (so people can find it):'); if (!tags) return;
+    try { await api('POST', '/api/gifs/from-chat', { conv: M.open, msg: +a.dataset.savegif, tags }); toast('Saved to the GIF library ⭐'); } catch (err) { toast(err.message); }
+  });
+
+  // Make a GIF: camera → canvas (with captions) → short silent clip.
+  const G = { stream: null, raf: 0, rec: null, blob: null, url: null };
+  const videoSrc = document.createElement('video'); videoSrc.muted = true; videoSrc.playsInline = true;
+  function gifDraw() {
+    const cv = el('gifCanvas'), ctx = cv.getContext('2d'), v = videoSrc;
+    if (v.videoWidth) {
+      const s = Math.max(cv.width / v.videoWidth, cv.height / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
+      ctx.save(); ctx.translate(cv.width, 0); ctx.scale(-1, 1); // selfie view
+      ctx.drawImage(v, (cv.width - w) / 2, (cv.height - h) / 2, w, h); ctx.restore();
+    } else { ctx.fillStyle = '#111'; ctx.fillRect(0, 0, cv.width, cv.height); }
+    drawCaption(ctx, el('gifTop').value, cv.width, cv.height, true);
+    drawCaption(ctx, el('gifBottom').value, cv.width, cv.height, false);
+    G.raf = requestAnimationFrame(gifDraw);
+  }
+  function gifReset() {
+    if (G.url) URL.revokeObjectURL(G.url);
+    G.blob = G.url = null;
+    el('gifPreview').classList.add('hidden'); el('gifPreview').removeAttribute('src');
+    el('gifCanvas').classList.remove('hidden');
+    el('gifRec').classList.remove('hidden'); el('gifRetake').classList.add('hidden');
+    el('gifSave').disabled = el('gifSaveSend').disabled = true; el('gifStatus').textContent = '';
+  }
+  async function openGifMaker() {
+    togglePop(null);
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !('MediaRecorder' in window)) return toast('Making GIFs needs the camera over HTTPS in a current browser');
+    gifReset(); el('gifTop').value = el('gifBottom').value = el('gifTags').value = '';
+    el('gifDlg').showModal();
+    try {
+      G.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      videoSrc.srcObject = G.stream; await videoSrc.play();
+    } catch (e) { el('gifStatus').textContent = "Couldn't use the camera: " + e.message; }
+    cancelAnimationFrame(G.raf); gifDraw();
+  }
+  function closeGifMaker() {
+    cancelAnimationFrame(G.raf);
+    G.stream?.getTracks().forEach(t => t.stop()); G.stream = null;
+    try { G.rec?.stop(); } catch {}
+    gifReset(); el('gifDlg').close();
+  }
+  el('gifMake').addEventListener('click', openGifMaker);
+  el('gifCancel').addEventListener('click', closeGifMaker);
+  el('gifDlg').addEventListener('cancel', e => { e.preventDefault(); closeGifMaker(); });
+  el('gifRetake').addEventListener('click', gifReset);
+  el('gifRec').addEventListener('click', () => {
+    if (!G.stream) return toast('No camera');
+    const type = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+    const rec = G.rec = new MediaRecorder(el('gifCanvas').captureStream(15), { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 700_000 });
+    const parts = []; rec.ondataavailable = e => e.data.size && parts.push(e.data);
+    const secs = +el('gifLen').value; let left = secs;
+    el('gifRec').disabled = true; el('gifStatus').textContent = `Recording… ${left}`;
+    const tick = setInterval(() => { left--; el('gifStatus').textContent = left > 0 ? `Recording… ${left}` : ''; }, 1000);
+    rec.onstop = () => {
+      clearInterval(tick); el('gifRec').disabled = false;
+      if (!el('gifDlg').open) return;
+      G.blob = new Blob(parts, { type: (rec.mimeType || 'video/webm').split(';')[0] }); G.url = URL.createObjectURL(G.blob);
+      el('gifPreview').src = G.url; el('gifPreview').classList.remove('hidden'); el('gifCanvas').classList.add('hidden');
+      el('gifRec').classList.add('hidden'); el('gifRetake').classList.remove('hidden');
+      el('gifSave').disabled = el('gifSaveSend').disabled = false;
+      el('gifStatus').textContent = `${fmtSize(G.blob.size)} – looks good?`;
+      el('gifTags').focus();
+    };
+    rec.start(); setTimeout(() => rec.state === 'recording' && rec.stop(), secs * 1000);
+  });
+  async function saveGif(andSend) {
+    if (!G.blob) return;
+    const tags = el('gifTags').value.trim() || [el('gifTop').value, el('gifBottom').value].join(' ').trim();
+    if (!tags) { el('gifTags').focus(); return toast('Add a tag or two so people can find it'); }
+    try {
+      const g = await addGif(G.blob, tags);
+      if (andSend && M.open) send({ t: 'gif', conv: M.open, id: g.id });
+      toast(andSend ? 'Sent 🎞' : 'Saved to the GIF library');
+      closeGifMaker();
+    } catch (e) { toast(e.message); }
+  }
+  el('gifSave').addEventListener('click', () => saveGif(false));
+  el('gifSaveSend').addEventListener('click', () => saveGif(true));
 
   // ---------- the panel: floating, docked, or popped out into its own window ----------
   const panel = el('msgrPanel');

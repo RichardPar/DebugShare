@@ -1,0 +1,93 @@
+# DebugShare – release notes
+
+## 2026-11-29 (later) — Delete messages, tidier message box, GIF categories
+
+### 🗑 Delete your own messages
+- Hover one of your messages and click 🗑. It's gone for everyone at once and
+  becomes *🪦 This message was deleted*, which also shows in the chat list.
+- Only the sender can delete. The stored copy keeps only who sent it and when.
+- A deleted photo or file can't be opened from the chat any more, but stays in
+  the sender's own files.
+
+### A tidier message box
+- 📎 😊 GIF ✨ are now flat icon buttons, and the message box and Send button
+  line up at the same height.
+- When the panel is docked (or narrow when floating), the message box and Send
+  take the top row and the icons sit underneath, so the box is never squeezed.
+- Pop-ups (emoji, GIF, ✨) open just above the message box, even when it has
+  grown to several lines.
+
+### GIF library: 705 GIFs in 18 mood categories
+- **Categories:** 👍 Reaction, 😀 Happy, 😂 LOL, 😢 Sad, 😡 Angry, 😴 Sleepy,
+  😮 Shocked, 🤔 Confused, 🤦 Facepalm, ❤️ Love, 🙏 Thanks, 👋 Hi/Bye,
+  🎉 Celebrate, 💃 Dance, 🐾 Animals, ⏳ Waiting, 💻 Work, 🍕 Food. A category is
+  an exact tag, so "no" doesn't also match "nope".
+- **The library:** the 36 Wikimedia GIFs were replaced by 705 popular GIFs
+  collected from Tenor's public search pages (safe-search results, animated
+  WebP, 194 MB). Each was checked by eye; politicians, adverts, swearing and
+  anything risqué were left out. They're owned by `richard`. The Tenor page
+  for each one is listed in `/var/lib/debugshare/gifs-credits.tsv`.
+- **Picker:** shows up to 1000 GIFs per view (was 120). Tile captions skip the
+  category word.
+
+## 2026-11-29 — Emoji, nudges, winks, memes and a self-hosted GIF library
+
+Live on the HTTPS address. Everything runs on the box; there's no
+GIPHY or other outside service. The message box has four new buttons:
+📎 😊 **GIF** ✨.
+
+### 😊 Emoji and emoticons
+- **Emoji picker:** 8 categories plus your recently used emoji.
+- **Classic emoticons** turn into emoji as you'd expect: `:)` `:D` `;)` `:(`
+  `:P` `:'(` `<3`, and MSN-style codes like `(y)` 👍 `(l)` ❤️ `(k)` 💋 `(c)` ☕
+  `(b)` 🍺 `(pi)` 🍕, plus `(bug)` 🐛 and `(fire)` 🔥.
+  - Links are never altered.
+  - The message keeps what was typed; the emoji are only how it's shown.
+- **Big emoji:** a message that is just 1–4 emoji shows big, without a bubble.
+
+### ✨ Nudges, winks and memes
+- **📳 Nudge:** shakes the other person's messenger with a buzz and pops it open
+  on your chat.
+- **Winks:** full-window animations (hearts, confetti, laugh, fire, applause,
+  party), each with a ▶ replay button in the chat.
+- **Limit:** one nudge or wink every 5 seconds per person per chat, so nobody
+  can spam them.
+- **🖼 Make a meme:** classic white-with-black-outline captions over your own
+  picture, a pasted screenshot, or a plain background. It's sent as a photo.
+  Every photo in a chat also has a **😂 Meme** link to remix it.
+
+### GIF: your own GIPHY
+- A shared, searchable library for everyone on this DebugShare. GIFs animate in
+  the picker, and one click sends.
+- **Tabs:** 🔥 Popular (most sent), 🆕 New, ⭐ Mine.
+- **Categories:** see the newer entry above.
+- **Three ways to add GIFs:**
+  - **➕ Upload** a GIF, WebP, PNG/JPEG sticker or short MP4/WebM clip;
+  - **⭐ GIF** under any photo or video someone sent in a chat;
+  - **🎥 Make a GIF:** record 2–5 s from your camera with caption text burned in.
+- **Search:** tags match as you type ("lgt" finds `lgtm`).
+- **In chat:** clips loop silently like GIFs.
+- **Editing:** whoever added a GIF, or an admin, can re-tag (✎) or delete (✕) it.
+- **Limits:** 8 MB per GIF, 2 GB for the whole library (`DEBUGSHARE_GIF_LIBRARY`).
+  The library doesn't count against personal storage quotas.
+
+### Tested
+- **Two headless browsers:** emoticon conversion, big emoji, the picker and
+  recent emoji, a nudge shaking the other window, a hearts wink (34 particles
+  and a replay button), a meme arriving as an 800×600 photo, a camera-made GIF
+  (59 KB) looping silently on the other side, searching "lgt" and sending it
+  back, and saving a chat photo to the library.
+- **Server checks:** the 5-second cooldown, rejection of unknown effects and
+  unknown GIFs, and refusal of SVG or untagged uploads.
+- No JavaScript errors or security-policy violations.
+
+### Notes
+- **Starter set:** replaced later the same day by the Tenor set (see the newer
+  entry above).
+- **Storage:** the library lives in `/var/lib/debugshare/gifs/` (private to the
+  service, mode 700). The README's backup `tar` command already includes it.
+- **Emoji look** depends on each viewer's device font (iPhone, Android or
+  Windows style).
+- **Docs:** the README covers all of this, plus the `DEBUGSHARE_GIF_LIBRARY`
+  setting and the new `/api/gifs…` endpoints.
+- **Deploying** restarts the service, which logs everyone out.

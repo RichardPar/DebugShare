@@ -88,7 +88,32 @@ pub struct Msg {
     /// a file (photo, video, …) sent in the chat
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<Attachment>,
+    /// a nudge ("nudge") or an animated wink ("wink:hearts", …)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fx: Option<String>,
+    /// a GIF from the shared library
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gif: Option<GifRef>,
+    /// the sender deleted it: everything but who/when is gone
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    deleted: bool,
 }
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GifRef {
+    id: String,
+    kind: String,
+    #[serde(default)]
+    w: u32,
+    #[serde(default)]
+    h: u32,
+}
+
+/// Effects people can send, and how often (ms) one person may send them per conversation.
+const FX: &[&str] = &[
+    "nudge", "wink:hearts", "wink:confetti", "wink:laugh", "wink:fire", "wink:clap", "wink:party",
+];
+const FX_GAP_MS: u64 = 5000;
 
 /// A file sent in a chat. It lives in the sender's own space (counted in their quota,
 /// visible in their files); members of the conversation can open it through
@@ -145,6 +170,8 @@ pub struct Hub {
     last: Mutex<HashMap<String, Msg>>,
     /// message id -> (conversation, attachment)
     files: Mutex<HashMap<u64, (String, Attachment)>>,
+    /// (user, conversation) -> when they last sent a nudge/wink (ms)
+    fx_last: Mutex<HashMap<(String, String), u64>>,
     conns: Mutex<HashMap<u64, Conn>>,
     calls: Mutex<HashMap<String, Call>>,
     next_msg: AtomicU64,
@@ -274,6 +301,7 @@ impl Hub {
             unread: Mutex::new(unread),
             last: Mutex::new(last),
             files: Mutex::new(files),
+            fx_last: Mutex::new(HashMap::new()),
             conns: Mutex::new(HashMap::new()),
             calls: Mutex::new(HashMap::new()),
             next_msg: AtomicU64::new(max_id + 1),
@@ -442,10 +470,60 @@ impl Hub {
             call: None,
             event: Some(event),
             file: None,
+            fx: None,
+            gif: None,
+            deleted: false,
         };
         if let Err(e) = self.post(m, members).await {
             eprintln!("chat write failed: {e}");
         }
+    }
+
+    /// The sender deletes one of their messages: the stored line becomes a tombstone (only
+    /// id, conversation, sender and time are kept), the chat file is rewritten atomically, and
+    /// every member's open pages are told. An attachment stops being reachable through the
+    /// chat; the file itself stays in the sender's own space.
+    async fn delete_msg(&self, conv: &str, id: u64, by: &str, members: &[String]) -> R<()> {
+        let path = self.chat_file(conv);
+        let tomb = {
+            let _g = self.append_lock.lock().await;
+            let p = path.clone();
+            let mut msgs = tokio::task::spawn_blocking(move || read_msgs(&p)).await.unwrap_or_default();
+            let m = msgs
+                .iter_mut()
+                .find(|m| m.id == id)
+                .ok_or_else(|| AppError(StatusCode::NOT_FOUND, "no such message".into()))?;
+            if m.from != by || m.event.is_some() || m.call.is_some() {
+                return Err(AppError(StatusCode::FORBIDDEN, "you can only delete your own messages".into()));
+            }
+            if m.deleted {
+                return Ok(());
+            }
+            m.text.clear();
+            m.file = None;
+            m.gif = None;
+            m.fx = None;
+            m.deleted = true;
+            let tomb = m.clone();
+            let mut out = String::new();
+            for m in &msgs {
+                out.push_str(&serde_json::to_string(m).unwrap());
+                out.push('\n');
+            }
+            let tmp = path.with_extension("jsonl.tmp");
+            tokio::fs::write(&tmp, out).await?;
+            tokio::fs::rename(&tmp, &path).await?;
+            tomb
+        };
+        self.files.lock().unwrap().remove(&id);
+        {
+            let mut last = self.last.lock().unwrap();
+            if last.get(conv).is_some_and(|l| l.id == id) {
+                last.insert(conv.to_string(), tomb.clone());
+            }
+        }
+        self.send_users(members, &serde_json::json!({ "t": "chat_update", "msg": tomb }));
+        Ok(())
     }
 
     fn call_view(id: &str, k: &Call) -> serde_json::Value {
@@ -969,6 +1047,21 @@ pub async fn mark_read(u: CurrentUser, State(st): St, Path(conv): Path<String>) 
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `DELETE /api/chat/{conv}/msg/{id}`: delete one of your own messages for everyone.
+pub async fn delete_message(
+    u: CurrentUser,
+    State(st): St,
+    Path((conv, id)): Path<(String, u64)>,
+) -> R<StatusCode> {
+    let hub = &st.messenger;
+    let members = hub
+        .members(&u.username, &conv)
+        .await
+        .ok_or_else(|| AppError(StatusCode::FORBIDDEN, "not your conversation".into()))?;
+    hub.delete_msg(&conv, id, &u.username, &members).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 // ---------- WebSocket ----------
 
 pub async fn socket(
@@ -991,6 +1084,10 @@ pub async fn socket(
 #[serde(tag = "t", rename_all = "snake_case")]
 enum In {
     Chat { conv: String, text: String },
+    /// a nudge or wink
+    Fx { conv: String, fx: String },
+    /// a GIF from the shared library
+    Gif { conv: String, id: String },
     /// a file already uploaded to the sender's space (path relative to their home)
     File {
         conv: String,
@@ -1122,6 +1219,9 @@ async fn handle(st: &Arc<AppState>, me: &str, conn_id: u64, m: In) {
                 call: None,
                 event: None,
                 file: None,
+                fx: None,
+                gif: None,
+                deleted: false,
             };
             if let Err(e) = hub.post(msg, &members).await {
                 eprintln!("chat write failed: {e}");
@@ -1152,10 +1252,74 @@ async fn handle(st: &Arc<AppState>, me: &str, conn_id: u64, m: In) {
                 call: None,
                 event: None,
                 file: Some(Attachment { owner: me.into(), path: rel, name, size: md.len(), kind: kind.into(), mime: mime.into() }),
+                fx: None,
+                gif: None,
+                deleted: false,
             };
             if let Err(e) = hub.post(msg, &members).await {
                 eprintln!("chat write failed: {e}");
                 err(hub, conn_id, "could not save the message");
+            }
+        }
+        In::Fx { conv, fx } => {
+            if !FX.contains(&fx.as_str()) {
+                return err(hub, conn_id, "unknown effect");
+            }
+            let Some(members) = hub.members(me, &conv).await else {
+                return err(hub, conn_id, "you're not in that conversation");
+            };
+            {
+                let now = now_ms();
+                let mut last = hub.fx_last.lock().unwrap();
+                let k = (me.to_string(), conv.clone());
+                if last.get(&k).is_some_and(|t| now.saturating_sub(*t) < FX_GAP_MS) {
+                    drop(last);
+                    return err(hub, conn_id, "easy – wait a few seconds before the next one");
+                }
+                if last.len() > 10_000 {
+                    last.clear();
+                }
+                last.insert(k, now);
+            }
+            let msg = Msg {
+                id: hub.new_msg_id(),
+                conv,
+                from: me.into(),
+                text: String::new(),
+                time: now_secs(),
+                call: None,
+                event: None,
+                file: None,
+                fx: Some(fx),
+                gif: None,
+                deleted: false,
+            };
+            if let Err(e) = hub.post(msg, &members).await {
+                eprintln!("chat write failed: {e}");
+            }
+        }
+        In::Gif { conv, id } => {
+            let Some(members) = hub.members(me, &conv).await else {
+                return err(hub, conn_id, "you're not in that conversation");
+            };
+            let Some(g) = gifs::take(st, &id).await else {
+                return err(hub, conn_id, "that GIF isn't in the library any more");
+            };
+            let msg = Msg {
+                id: hub.new_msg_id(),
+                conv,
+                from: me.into(),
+                text: String::new(),
+                time: now_secs(),
+                call: None,
+                event: None,
+                file: None,
+                fx: None,
+                gif: Some(GifRef { id: g.id, kind: g.kind, w: g.w, h: g.h }),
+                deleted: false,
+            };
+            if let Err(e) = hub.post(msg, &members).await {
+                eprintln!("chat write failed: {e}");
             }
         }
         In::Typing { conv } => {
@@ -1419,6 +1583,9 @@ async fn end_call(st: &Arc<AppState>, id: &str, reason: &str) {
         }),
         event: None,
         file: None,
+        fx: None,
+        gif: None,
+        deleted: false,
     };
     if let Err(e) = hub.post(log, &members).await {
         eprintln!("chat write failed: {e}");
@@ -1566,6 +1733,23 @@ pub async fn ice(_u: CurrentUser) -> Json<serde_json::Value> {
 
 // ---------- chat attachments ----------
 
+/// Where an attachment's file is, if `user` may see it.
+pub async fn attachment_path(st: &AppState, user: &str, conv: &str, id: u64) -> R<PathBuf> {
+    let hub = &st.messenger;
+    if hub.members(user, conv).await.is_none() {
+        return Err(AppError(StatusCode::FORBIDDEN, "not your conversation".into()));
+    }
+    let att = hub
+        .files
+        .lock()
+        .unwrap()
+        .get(&id)
+        .filter(|(c, _)| c == conv)
+        .map(|(_, a)| a.clone())
+        .ok_or_else(|| AppError(StatusCode::NOT_FOUND, "no such attachment".into()))?;
+    files::join_safe(&st.home(&att.owner), &att.path)
+}
+
 /// What a file really is, from its first bytes (never from its name). Only these types are
 /// ever shown inline; everything else (including SVG/HTML) is download-only.
 async fn sniff(p: &FsPath) -> (&'static str, &'static str) {
@@ -1575,7 +1759,12 @@ async fn sniff(p: &FsPath) -> (&'static str, &'static str) {
         Ok(mut f) => f.read(&mut b).await.unwrap_or(0),
         Err(_) => 0,
     };
-    let b = &b[..n];
+    sniff_bytes(&b[..n])
+}
+
+/// See [`sniff`]: decides from the first bytes only.
+pub fn sniff_bytes(b: &[u8]) -> (&'static str, &'static str) {
+    let b = &b[..b.len().min(16)];
     let at = |i: usize, s: &[u8]| b.len() >= i + s.len() && &b[i..i + s.len()] == s;
     if at(0, b"\x89PNG\r\n\x1a\n") {
         ("image", "image/png")

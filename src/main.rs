@@ -30,6 +30,7 @@ use tokio::{io::AsyncWriteExt, sync::RwLock};
 use tokio_util::io::ReaderStream;
 
 mod files;
+mod gifs;
 mod invites;
 mod messenger;
 mod quota;
@@ -93,6 +94,7 @@ struct AppState {
     monitor: status::Monitor,
     usage: quota::UsageCache,
     messenger: messenger::Hub,
+    gifs: gifs::Library,
 }
 
 type St = State<Arc<AppState>>;
@@ -653,6 +655,7 @@ async fn delete_user(
     quota::forget(&st, &name);
     files::forget_user(&st, &name).await?;
     messenger::forget_user(&st, &name).await?;
+    gifs::forget_user(&st, &name).await;
     // Their private files go with them.
     let home = st.home(&name);
     if tokio::fs::metadata(&home).await.is_ok() {
@@ -763,6 +766,7 @@ async fn main() {
         monitor: status::Monitor::new(),
         usage: Mutex::new(HashMap::new()),
         messenger: messenger::Hub::load(&data_dir),
+        gifs: gifs::Library::load(&data_dir),
     });
 
     // First run: create an admin account.
@@ -856,7 +860,14 @@ async fn main() {
         .route("/api/convs/{id}/leave", post(messenger::leave_group))
         .route("/api/chat/{conv}", get(messenger::history))
         .route("/api/chat/{conv}/read", post(messenger::mark_read))
+        .route("/api/chat/{conv}/msg/{id}", axum::routing::delete(messenger::delete_message))
         .route("/api/chat/{conv}/file/{id}", get(messenger::attachment))
+        .route(
+            "/api/gifs",
+            get(gifs::list).post(gifs::upload).layer(DefaultBodyLimit::max(gifs::MAX_ITEM + 4096)),
+        )
+        .route("/api/gifs/from-chat", post(gifs::from_chat))
+        .route("/api/gifs/{id}", get(gifs::file).put(gifs::retag).delete(gifs::remove))
         .route("/ws/call/{id}", get(messenger::media_socket))
         .route("/api/ice", get(messenger::ice))
         .route("/ws/messenger", get(messenger::socket))

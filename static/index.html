@@ -110,6 +110,12 @@
   .m-ev { text-align:center; font-size:12px; color:var(--muted); margin:6px 0; }
   .m-row { display:flex; flex-direction:column; align-items:flex-start; max-width:75%; }
   .m-row.mine { align-self:flex-end; align-items:flex-end; }
+  .m-row.mine { position:relative; }
+  .m-del { position:absolute; right:calc(100% + 2px); top:50%; transform:translateY(-50%); border:0; padding:3px 5px; font-size:13px; line-height:1; border-radius:6px; opacity:0; transition:opacity .12s; }
+  .m-row.mine:hover .m-del, .m-del:focus-visible { opacity:.6; }
+  .m-del:hover:not(:disabled) { opacity:1; filter:none; background:color-mix(in srgb, var(--err) 14%, transparent); }
+  @media (hover:none) { .m-del { opacity:.35; } }
+  .bub.gone, .mine .bub.gone { background:transparent; color:var(--muted); border:1px dashed var(--line); font-style:italic; font-size:13px; }
   .m-who { font-size:11px; color:var(--muted); margin:6px 0 1px 10px; }
   .bub { padding:7px 11px; border-radius:16px; background:color-mix(in srgb, var(--fg) 8%, transparent); white-space:pre-wrap; word-wrap:break-word; overflow-wrap:anywhere; font-size:14px; }
   .mine .bub { background:var(--accent); color:#fff; }
@@ -117,8 +123,19 @@
   .bub a { color:var(--accent); }
   .m-seen { align-self:flex-end; font-size:11px; color:var(--muted); margin-top:2px; }
   #typing { min-height:18px; padding:0 16px; font-size:12px; color:var(--muted); font-style:italic; }
-  #sendForm { display:flex; gap:8px; padding:10px 14px; border-top:1px solid var(--line); align-items:flex-end; }
-  #msgText { flex:1; resize:none; font:inherit; font-size:14px; padding:9px 12px; border:1px solid var(--line); border-radius:18px; background:transparent; color:inherit; max-height:160px; }
+  #sendForm { display:flex; flex-wrap:wrap; gap:4px; padding:8px 10px; border-top:1px solid var(--line); align-items:flex-end; }
+  #msgText { flex:1 1 120px; min-width:0; resize:none; font:inherit; font-size:14px; line-height:18px; min-height:36px; padding:8px 14px; margin-left:4px; border:1px solid var(--line); border-radius:18px; background:transparent; color:inherit; max-height:160px; }
+  #msgText:focus { outline:none; border-color:var(--accent); }
+  #sendForm > button.primary { flex:none; height:36px; padding:0 16px; border-radius:18px; font-weight:600; margin-left:4px; }
+  /* docked (or narrow): message box + Send on top, the icons underneath */
+  #msgrPanel.docked #sendForm { row-gap:6px; }
+  #msgrPanel.docked #msgText { order:-2; flex-basis:calc(100% - 90px); margin-left:0; }
+  #msgrPanel.docked #sendForm > button.primary { order:-1; }
+  @container (max-width:400px) {
+    #sendForm { row-gap:6px; }
+    #msgText { order:-2; flex-basis:calc(100% - 90px); margin-left:0; }
+    #sendForm > button.primary { order:-1; }
+  }
   .m-img { display:block; max-width:min(320px, 100%); max-height:320px; border-radius:12px; cursor:zoom-in; background:color-mix(in srgb, var(--fg) 6%, transparent); }
   .m-vid { display:block; max-width:min(380px, 100%); max-height:340px; border-radius:12px; background:#000; }
   .m-row audio { width:min(300px, 70vw); display:block; }
@@ -130,9 +147,46 @@
   .bub.up { opacity:.85; display:flex; gap:8px; align-items:center; }
   .bub.up button { padding:0 6px; font-size:12px; background:none; border-color:currentColor; color:inherit; }
   .m-gone { font-size:12px; color:var(--muted); padding:8px 12px; border:1px dashed var(--line); border-radius:12px; }
-  #attachBtn { padding:6px 9px; border-radius:50%; }
   #msgrDrop { position:absolute; inset:38px 0 0 0; display:none; place-items:center; background:color-mix(in srgb, var(--accent) 16%, transparent); border:3px dashed var(--accent); font-size:18px; font-weight:600; color:var(--accent); z-index:5; pointer-events:none; }
   #msgrPanel.dropping #msgrDrop { display:grid; }
+  .cbtn { flex:none; width:34px; height:34px; padding:0; display:inline-grid; place-items:center; border:0; border-radius:8px; font-size:18px; line-height:1; }
+  .cbtn:hover:not(:disabled) { filter:none; background:color-mix(in srgb, var(--fg) 9%, transparent); }
+  .pop { position:absolute; bottom:64px; left:12px; z-index:7; background:var(--card); border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 30px #0004; padding:8px; width:min(350px, calc(100% - 24px)); }
+  .pop-tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); padding-bottom:6px; margin-bottom:6px; overflow-x:auto; }
+  .pop-tabs button { border:0; padding:3px 6px; font-size:17px; border-radius:6px; }
+  .pop-tabs button.on { background:color-mix(in srgb, var(--accent) 16%, transparent); }
+  .emoji-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(36px, 1fr)); max-height:230px; overflow-y:auto; }
+  .emoji-grid button { border:0; font-size:22px; padding:3px 0; border-radius:6px; line-height:1.25; }
+  .emoji-grid button:hover, .fun-list button:hover { background:color-mix(in srgb, var(--fg) 8%, transparent); }
+  .fun-list { display:grid; grid-template-columns:repeat(4, 1fr); gap:4px; }
+  .fun-list button { display:flex; flex-direction:column; align-items:center; gap:2px; border:0; padding:6px 2px; font-size:12px; }
+  .fun-list b { font-size:24px; font-weight:normal; }
+  .bub.big { background:none !important; color:inherit !important; font-size:42px; line-height:1.15; padding:0 2px; }
+  .m-ev.fx { font-size:13px; }
+  .m-ev.fx button { padding:0 7px; font-size:11px; margin-left:4px; }
+  #fxLayer { position:absolute; inset:0; pointer-events:none; overflow:hidden; z-index:8; }
+  .fx-p { position:absolute; bottom:-60px; will-change:transform, opacity; animation:fxUp var(--t) ease-out var(--d) forwards; opacity:0; }
+  .fx-p.down { bottom:auto; top:-60px; animation-name:fxDown; animation-timing-function:ease-in; }
+  @keyframes fxUp { 0% { opacity:1; transform:translate(0, 0) rotate(0); } 100% { opacity:0; transform:translate(var(--dx), calc(-1 * var(--h))) rotate(var(--rot)); } }
+  @keyframes fxDown { 0% { opacity:1; transform:translate(0, 0) rotate(0); } 85% { opacity:1; } 100% { opacity:0; transform:translate(var(--dx), var(--h)) rotate(var(--rot)); } }
+  @keyframes nudge { 0%, 100% { translate:0 0; } 10%, 50%, 90% { translate:-10px 3px; } 30%, 70% { translate:10px -3px; } 20%, 60% { translate:6px 6px; } 40%, 80% { translate:-6px -6px; } }
+  .nudging { animation:nudge .75s; }
+  #memeCanvas { display:block; max-width:100%; max-height:46vh; margin:10px auto; border-radius:8px; background:#222; }
+  .swatch { width:26px; height:26px; border-radius:6px; padding:0; border:1px solid var(--line); }
+  .gifb span { font-weight:800; font-size:9.5px; letter-spacing:.04em; line-height:1; padding:3px 4px; border:1.5px solid currentColor; border-radius:5px; opacity:.85; }
+  .gifpop { width:min(450px, calc(100% - 24px)); }
+  .gif-cats { display:flex; flex-wrap:wrap; gap:3px; margin-bottom:6px; }
+  .gif-cats button { flex:none; border:1px solid var(--line); border-radius:999px; padding:1px 7px; font-size:11.5px; line-height:1.5; background:transparent; }
+  .gif-cats button.on { background:color-mix(in srgb, var(--accent) 16%, transparent); border-color:var(--accent); }
+  .gif-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:4px; max-height:min(320px, 45vh); overflow-y:auto; }
+  .gif-tile { position:relative; aspect-ratio:1; border-radius:8px; overflow:hidden; background:var(--line); cursor:pointer; border:0; padding:0; }
+  .gif-tile img, .gif-tile video { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
+  .gif-tile .gt { position:absolute; left:4px; bottom:4px; font-size:10px; background:#000a; color:#fff; padding:1px 5px; border-radius:4px; max-width:90%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; pointer-events:none; }
+  .gif-tile .gx { position:absolute; right:3px; top:3px; display:none; gap:3px; }
+  .gif-tile:hover .gx { display:flex; }
+  .gif-tile .gx span { background:#000c; color:#fff; border-radius:4px; padding:1px 6px; font-size:12px; }
+  .m-gif { display:block; max-width:min(280px, 100%); max-height:260px; border-radius:12px; }
+  #gifCanvas, #gifPreview { display:block; width:100%; max-height:44vh; border-radius:8px; background:#111; object-fit:contain; }
   .msgr-empty { flex:1; display:grid; place-items:center; color:var(--muted); text-align:center; padding:20px; }
   .pick { display:grid; gap:4px; max-height:260px; overflow-y:auto; margin:10px 0; }
   .pick label { display:flex; gap:8px; align-items:center; font-size:14px; padding:4px; }
@@ -400,11 +454,36 @@
           <div id="convCall"></div>
           <div id="msgs"></div>
           <div id="typing"></div>
-          <form id="sendForm"><button type="button" id="attachBtn" title="Send photos, videos or files (or drag them here / paste a screenshot)">📎</button><input type="file" id="attachInput" multiple hidden><textarea id="msgText" rows="1" placeholder="Message…" title="Enter sends · Shift+Enter for a new line" maxlength="4000"></textarea><button class="primary">Send</button></form>
+          <form id="sendForm"><button type="button" id="attachBtn" class="cbtn" title="Send photos, videos or files (or drag them here / paste a screenshot)">📎</button><input type="file" id="attachInput" multiple hidden><button type="button" id="emojiBtn" class="cbtn" title="Emoji">😊</button><button type="button" id="gifBtn" class="cbtn gifb" title="GIFs"><span>GIF</span></button><button type="button" id="funBtn" class="cbtn" title="Nudge, winks and memes">✨</button><textarea id="msgText" rows="1" placeholder="Message…" title="Enter sends · Shift+Enter for a new line" maxlength="4000"></textarea><button class="primary">Send</button></form>
         </div>
       </section>
     </div>
   <div id="msgrDrop">Drop to send in this chat</div>
+  <div id="emojiPop" class="pop hidden"><div class="pop-tabs" id="emojiTabs"></div><div class="emoji-grid" id="emojiGrid"></div></div>
+  <div id="funPop" class="pop hidden">
+    <div class="fun-list">
+      <button data-fx="nudge" title="Shake their chat window"><b>📳</b>Nudge</button>
+      <button data-fx="wink:hearts"><b>❤️</b>Hearts</button>
+      <button data-fx="wink:confetti"><b>🎉</b>Confetti</button>
+      <button data-fx="wink:laugh"><b>😂</b>Laugh</button>
+      <button data-fx="wink:fire"><b>🔥</b>Fire</button>
+      <button data-fx="wink:clap"><b>👏</b>Applause</button>
+      <button data-fx="wink:party"><b>🥳</b>Party</button>
+    </div>
+    <button id="memeBtn" class="primary" style="width:100%;margin-top:8px">🖼 Make a meme…</button>
+  </div>
+  <div id="gifPop" class="pop gifpop hidden">
+    <input type="search" id="gifQ" placeholder="Search GIFs by tag…" autocomplete="off" style="width:100%">
+    <div class="pop-tabs" id="gifTabs" style="margin-top:6px"><button type="button" data-gsort="popular" class="on">🔥 Popular</button><button type="button" data-gsort="recent">🆕 New</button><button type="button" data-gsort="mine">⭐ Mine</button></div>
+    <div class="gif-cats" id="gifCats"><button type="button" data-gcat="" class="on">All</button><button type="button" data-gcat="reaction">👍 Reaction</button><button type="button" data-gcat="happy">😀 Happy</button><button type="button" data-gcat="lol">😂 LOL</button><button type="button" data-gcat="sad">😢 Sad</button><button type="button" data-gcat="angry">😡 Angry</button><button type="button" data-gcat="sleepy">😴 Sleepy</button><button type="button" data-gcat="shocked">😮 Shocked</button><button type="button" data-gcat="confused">🤔 Confused</button><button type="button" data-gcat="facepalm">🤦 Facepalm</button><button type="button" data-gcat="love">❤️ Love</button><button type="button" data-gcat="thanks">🙏 Thanks</button><button type="button" data-gcat="hello">👋 Hi/Bye</button><button type="button" data-gcat="celebrate">🎉 Celebrate</button><button type="button" data-gcat="dance">💃 Dance</button><button type="button" data-gcat="animals">🐾 Animals</button><button type="button" data-gcat="waiting">⏳ Waiting</button><button type="button" data-gcat="work">💻 Work</button><button type="button" data-gcat="food">🍕 Food</button></div>
+    <div class="gif-grid" id="gifGrid"></div>
+    <div class="row" style="margin-top:6px">
+      <button type="button" id="gifAdd" title="Add a GIF, WebP, PNG or short MP4/WebM to the library">➕ Upload</button><input type="file" id="gifFile" accept="image/gif,image/webp,image/png,image/jpeg,video/mp4,video/webm" hidden>
+      <button type="button" id="gifMake" class="primary" title="Record a short clip from your camera, with captions">🎥 Make a GIF</button>
+      <span class="who" id="gifInfo" style="margin-left:auto;font-size:11px"></span>
+    </div>
+  </div>
+  <div id="fxLayer"></div>
   <div id="mpEdge" title="Drag to resize"></div>
 </div>
 
@@ -441,6 +520,34 @@
   <div class="who" id="groupPickHint" style="margin-top:10px">Pick friends to add:</div>
   <div class="pick" id="groupPick"></div>
   <div class="row" style="justify-content:flex-end"><button id="groupCancel">Cancel</button><button id="groupSave" class="primary">Create</button></div>
+</dialog>
+
+<dialog id="memeDlg" style="width:min(560px, 96vw)">
+  <h2 style="margin:0 0 8px">Make a meme</h2>
+  <div class="row">
+    <button id="memePick">Choose image…</button><input type="file" id="memeFile" accept="image/*" hidden>
+    <span class="who">or paste one (Ctrl+V), or a plain background:</span>
+    <span id="memeBgs" class="row" style="gap:4px"></span>
+  </div>
+  <canvas id="memeCanvas" width="800" height="600"></canvas>
+  <input type="text" id="memeTop" placeholder="Top text" maxlength="120" style="width:100%;margin-bottom:6px">
+  <input type="text" id="memeBottom" placeholder="Bottom text" maxlength="120" style="width:100%">
+  <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="memeCancel">Cancel</button><button id="memeSend" class="primary">Send</button></div>
+</dialog>
+
+<dialog id="gifDlg" style="width:min(540px, 96vw)">
+  <h2 style="margin:0 0 8px">Make a GIF</h2>
+  <canvas id="gifCanvas" width="480" height="360"></canvas>
+  <video id="gifPreview" class="hidden" loop muted playsinline autoplay></video>
+  <input type="text" id="gifTop" placeholder="Top text (optional)" maxlength="80" style="width:100%;margin:8px 0 6px">
+  <input type="text" id="gifBottom" placeholder="Bottom text (optional)" maxlength="80" style="width:100%">
+  <div class="row" style="margin-top:8px">
+    <label class="chk">Length <select id="gifLen"><option value="2">2 s</option><option value="3" selected>3 s</option><option value="5">5 s</option></select></label>
+    <button id="gifRec" class="primary">⏺ Record</button><button id="gifRetake" class="hidden">↺ Retake</button>
+    <span class="who" id="gifStatus"></span>
+  </div>
+  <input type="text" id="gifTags" placeholder="tags so people can find it, e.g. facepalm, works-on-my-machine (add a category such as happy, sad, angry, sleepy, lol, love, work or animals)" maxlength="200" style="width:100%;margin-top:8px">
+  <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="gifCancel">Cancel</button><button id="gifSave" disabled>Save to library</button><button id="gifSaveSend" class="primary" disabled>Save &amp; send</button></div>
 </dialog>
 
 <dialog id="convDlg">

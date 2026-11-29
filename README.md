@@ -110,9 +110,10 @@ Then add the public hostname → `http://localhost:8090` in the Cloudflare dashb
 | Var | Default | |
 |---|---|---|
 | `DEBUGSHARE_BIND` | `0.0.0.0:8090` | listen address |
-| `DEBUGSHARE_DATA` | `./data` | holds `home/<user>/`, `users.json`, `shares.json`, `invites.json`, `friends.json`, `groups.json`, `chat/`, `tmp/` |
+| `DEBUGSHARE_DATA` | `./data` | holds `home/<user>/`, `users.json`, `shares.json`, `invites.json`, `friends.json`, `groups.json`, `chat/`, `gifs/` + `gifs.json`, `tmp/` |
 | `DEBUGSHARE_ADMIN_PASSWORD` | random | first-run admin password only |
 | `DEBUGSHARE_QUOTA` | `10G` | default storage per user (`500M`, `10G`, `1T`, `unlimited`); admins can override it per user |
+| `DEBUGSHARE_GIF_LIBRARY` | `2G` | total size of the shared GIF library |
 | `DEBUGSHARE_ICE` | Cloudflare STUN | JSON list of STUN/TURN servers browsers use to find a direct route for calls, e.g. `[{"urls":"stun:stun.cloudflare.com:3478"}]`. `[]` = direct links only on the same LAN |
 | `DEBUGSHARE_SECURE_COOKIE` | off | the cookie is already `Secure` for HTTPS (tunnel) visitors; `1` forces it for everyone — only if nobody uses the plain-http LAN address |
 
@@ -206,6 +207,13 @@ Inside the messenger:
   counts on the tab, a sound, and an optional desktop notification (*🔔 Notify
   me*) when the tab is in the background. Links are clickable. Enter sends,
   Shift+Enter adds a new line.
+- **Deleting:** hover one of your own messages (text, photo, file or GIF) and
+  click 🗑 (on touch screens it's always faintly visible). It's deleted for
+  everyone straight away and leaves a *🪦 This message was deleted* line.
+  - Only the sender can delete a message.
+  - The stored copy is wiped too: only who sent it and when are kept.
+  - A deleted photo or file can no longer be opened from the chat, but the file
+    itself stays in your own files until you delete it there.
 
 **Photos, videos and files in chat:**
 - To send, drag them onto an open chat, paste a screenshot (Ctrl+V) in the
@@ -226,6 +234,41 @@ Inside the messenger:
   HTML, can only be downloaded. Inline files are served under a sandboxing
   security policy.
 - iPhone HEVC videos may not play in Chrome; use the download link.
+
+**Emoji, nudges, winks, memes and GIFs** (buttons next to the message box):
+- **😊 Emoji picker:** categories plus your recently used emoji.
+- **Classic emoticons:** typed text shows as emoji, for example `:)` `:D` `;)`
+  `:(` `:P` `:'(` `<3` `(y)` `(n)` `(l)` `(k)` `(f)` `(c)` `(b)` `(pi)` `(*)`
+  `(i)` `(bug)` `(fire)`. The message keeps what was typed. A message that is
+  just 1–4 emoji shows big.
+- **✨ → 📳 Nudge:** shakes the other person's messenger with a buzz and pops it
+  open on that chat.
+- **✨ → Winks:** full-window animations for everyone in the chat: hearts,
+  confetti, laugh, fire, applause, party. Each has a ▶ replay button in
+  the chat. Nudges and winks are limited to one every 5 s per person per chat.
+- **✨ → 🖼 Make a meme:** classic white-and-black caption text over your own
+  picture, a pasted screenshot, or a plain background. It's sent as a photo.
+  Every photo in a chat also has a **😂 Meme** link to remix it.
+- **GIF:** a **shared GIF library** for everyone on this DebugShare, like
+  GIPHY but self-hosted, with no outside service. GIFs play in the picker;
+  click one to send it.
+  - Tabs: *🔥 Popular* (most sent), *🆕 New* and *⭐ Mine*.
+  - Category chips: *Reaction, Happy, LOL, Sad, Angry, Sleepy, Shocked,
+    Confused, Facepalm, Love, Thanks, Hi/Bye, Celebrate, Dance, Animals, Waiting,
+    Work, Food*. Each is an exact tag (`reaction`, `happy`, `lol`, `sad`, `angry`,
+    `sleepy`, `shocked`, `confused`, `facepalm`, `love`, `thanks`, `hello`,
+    `celebrate`, `dance`, `animals`, `waiting`, `work`, `food`), so add one when
+    tagging a GIF to file it there. Categories combine with search and the tabs.
+  - **Adding to the library:**
+    - **➕ Upload** a GIF, WebP, PNG/JPEG sticker or short MP4/WebM clip;
+    - **⭐ GIF** under any photo or video in a chat;
+    - **🎥 Make a GIF:** record 2–5 s from your camera with optional caption
+      text, then save to the library and send it.
+  - Each GIF needs tags; search matches tags by prefix ("lgt" finds `lgtm`).
+  - Clips loop silently in chat like GIFs.
+  - Whoever added a GIF, or an admin, can re-tag (✎) or delete (✕) it.
+  - Each item is at most 8 MB, and the library at most `DEBUGSHARE_GIF_LIBRARY`
+    (2 GB). It doesn't count against personal quotas.
 
 **Calls:** 📞 *Call* (audio) or 🎥 *Video* in any chat, including groups. Every
 online member's open pages ring, with *Answer*, *Answer audio only* or
@@ -524,6 +567,10 @@ All endpoints need the `debugshare_session` cookie from `POST /login`
 | POST | `/api/convs/{id}/leave` | leave a group |
 | GET | `/api/chat/{conv}?before=` | history (100 per page) |
 | POST | `/api/chat/{conv}/read` | mark read |
+| DELETE | `/api/chat/{conv}/msg/{id}` | delete one of your own messages for everyone |
+| GET/POST | `/api/gifs?q=&cat=&sort=` / `?tags=` (raw body) | search (`q` matches tag prefixes, `cat` one exact tag; up to 1000 results) / add to the GIF library |
+| POST | `/api/gifs/from-chat` `{conv, msg, tags}` | save a chat photo/video as a GIF |
+| GET/PUT/DELETE | `/api/gifs/{id}` `{tags}` | GIF file / re-tag / delete (owner or admin) |
 | GET | `/api/chat/{conv}/file/{id}` | a chat attachment (members only; byte ranges; `?download=1`) |
 | GET | `/api/ice` | STUN/TURN servers for direct call links |
 | WS | `/ws/messenger` | chat, presence, ringing, call control |
@@ -547,6 +594,7 @@ Example:
     src/files.rs     per-user file spaces, folders, downloads, sharing
     src/invites.rs   invite codes and self sign-up
     src/quota.rs     per-user storage quotas and disk-space guard
+    src/gifs.rs      the shared GIF library
     src/messenger.rs friends, chats, groups, call control and media relay
     src/status.rs    admin status: client IPs, sessions, connections, login attempts
     src/uploads.rs   chunked/resumable uploads
