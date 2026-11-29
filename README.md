@@ -1,5 +1,35 @@
 # DebugShare
 
+## Why this exists
+
+I'm an embedded software engineer and I work remotely. A lot of the time the
+hardware I'm writing code for isn't on my desk. It's on a bench somewhere else,
+with someone next to it who can plug things in, press reset and tell me what
+the LEDs are doing.
+
+Bringing up a board like that usually means juggling several tools: one for
+chat, another for a call, a file-sharing service for firmware images and logs,
+and some way to see the serial console, which usually means asking for
+copy-pasted output or screenshots of a terminal.
+
+DebugShare puts all of that in one place, in the browser, on a box we control:
+
+- **Shared serial port:** the person next to the hardware plugs the board into
+  their computer and attaches the port in the browser. I can watch the console
+  live, or type into it, from wherever I am. No drivers or remote-desktop tools
+  are needed on either side.
+- **Bring-up sessions:** a call (with screen sharing or a camera pointed at the
+  board) running alongside the serial console, so we can debug it together as
+  it happens.
+- **Files:** firmware builds go one way, logs and core dumps come back the
+  other, without email attachment limits or a third-party file service.
+- **Chat:** for everything in between, with history to look back on.
+
+The goal is simple: get the hardware working, even when the engineer and the
+hardware are in different places.
+
+## What it does
+
 A small self-hosted file dump and serial-debug tool:
 
 - **Login** with an admin **user manager**, and **invite codes** so people can create their own account
