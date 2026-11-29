@@ -6,15 +6,40 @@ After=network.target
 User=debugshare
 Environment=DEBUGSHARE_BIND=0.0.0.0:8090
 Environment=DEBUGSHARE_DATA=/var/lib/debugshare
-# Set to 1 when served over HTTPS (reverse proxy)
+# Default storage per user (admins can override per user): e.g. 10G, 500M, unlimited
+Environment=DEBUGSHARE_QUOTA=10G
+# The login cookie is marked Secure automatically for HTTPS (tunnel) visitors.
+# 1 = always Secure (only if nobody uses the plain-http LAN address).
 Environment=DEBUGSHARE_SECURE_COOKIE=0
 ExecStart=/usr/local/bin/debugshare
-StateDirectory=debugshare
 Restart=on-failure
+
+# Data: only the service account can read it (uploads, chats, password hashes).
+StateDirectory=debugshare
+StateDirectoryMode=0700
+UMask=0077
+
+# Sandboxing
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

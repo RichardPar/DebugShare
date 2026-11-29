@@ -32,8 +32,8 @@ fn ping_timer() -> tokio::time::Interval {
 /// Scrollback kept per port, replayed to a viewer when they join.
 const BUF_CAP: usize = 64 * 1024;
 const BAUDS: &[u32] = &[
-    300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 74880, 115200, 230400, 250000, 460800, 500000,
-    921600, 1000000, 1500000, 2000000, 3000000,
+    300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 74880, 115200, 230400, 250000, 460800,
+    500000, 921600, 1000000, 1500000, 2000000, 3000000,
 ];
 
 #[derive(Clone)]
@@ -75,7 +75,7 @@ impl Stream {
 pub type Streams = Mutex<HashMap<String, Stream>>;
 
 /// Reject cross-site WebSocket handshakes (browsers don't apply CORS to WebSockets).
-fn origin_ok(headers: &HeaderMap) -> bool {
+pub fn origin_ok(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
         return true; // non-browser client
     };
@@ -89,9 +89,18 @@ fn origin_ok(headers: &HeaderMap) -> bool {
 }
 
 fn clean_label(s: Option<String>) -> String {
-    let l: String = s.unwrap_or_default().chars().filter(|c| !c.is_control()).take(40).collect();
+    let l: String = s
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect();
     let l = l.trim().to_string();
-    if l.is_empty() { "Serial port".into() } else { l }
+    if l.is_empty() {
+        "Serial port".into()
+    } else {
+        l
+    }
 }
 
 // ---------- list ----------
@@ -126,7 +135,11 @@ pub async fn list(u: CurrentUser, State(st): St) -> Json<Vec<StreamView>> {
                 baud: s.baud,
                 open: s.open,
                 waiting: s.waiting,
-                shared_with: if mine { s.allowed.clone() } else { HashMap::new() },
+                shared_with: if mine {
+                    s.allowed.clone()
+                } else {
+                    HashMap::new()
+                },
                 control: may_control(s, &u.username),
                 viewers: s.viewers,
                 mine,
@@ -170,7 +183,7 @@ pub async fn publish(
     if !origin_ok(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    ws.on_upgrade(move |sock| run_publisher(st, u.username, c, q, sock))
+    ws.max_message_size(1024 * 1024).max_frame_size(1024 * 1024).on_upgrade(move |sock| run_publisher(st, u.username, c, q, sock))
 }
 
 fn port_detail(s: &Stream) -> String {
@@ -190,7 +203,13 @@ fn port_detail(s: &Stream) -> String {
     d
 }
 
-async fn run_publisher(st: Arc<AppState>, owner: String, c: status::ClientIp, q: PubQuery, mut sock: WebSocket) {
+async fn run_publisher(
+    st: Arc<AppState>,
+    owner: String,
+    c: status::ClientIp,
+    q: PubQuery,
+    mut sock: WebSocket,
+) {
     let id = random_hex(6);
     let label = clean_label(q.label);
     let conn = status::Monitor::open_conn(
@@ -310,11 +329,16 @@ pub async fn view(
     if !origin_ok(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let allowed = st.streams.lock().unwrap().get(&id).is_some_and(|s| may_view(s, &u.username));
+    let allowed = st
+        .streams
+        .lock()
+        .unwrap()
+        .get(&id)
+        .is_some_and(|s| may_view(s, &u.username));
     if !allowed {
         return AppError(StatusCode::NOT_FOUND, "no such shared port".into()).into_response();
     }
-    ws.on_upgrade(move |sock| run_viewer(st, u.username, c, id, sock))
+    ws.max_message_size(1024 * 1024).max_frame_size(1024 * 1024).on_upgrade(move |sock| run_viewer(st, u.username, c, id, sock))
 }
 
 async fn send_end(sock: &mut WebSocket, why: &str) {
@@ -329,7 +353,13 @@ struct ViewerCmd {
     baud: Option<u32>,
 }
 
-async fn run_viewer(st: Arc<AppState>, me: String, c: status::ClientIp, id: String, mut sock: WebSocket) {
+async fn run_viewer(
+    st: Arc<AppState>,
+    me: String,
+    c: status::ClientIp,
+    id: String,
+    mut sock: WebSocket,
+) {
     // Snapshot + subscribe under one lock so no bytes fall in between.
     let joined = {
         let mut streams = st.streams.lock().unwrap();
@@ -348,7 +378,18 @@ async fn run_viewer(st: Arc<AppState>, me: String, c: status::ClientIp, id: Stri
     };
     let detail = {
         let streams = st.streams.lock().unwrap();
-        streams.get(&id).map(|s| format!("{}'s {}{}", s.owner, s.label, if may_control(s, &me) { " (can control)" } else { "" }))
+        streams.get(&id).map(|s| {
+            format!(
+                "{}'s {}{}",
+                s.owner,
+                s.label,
+                if may_control(s, &me) {
+                    " (can control)"
+                } else {
+                    ""
+                }
+            )
+        })
     };
     let _conn = status::Monitor::open_conn(
         &st,

@@ -29,6 +29,8 @@ pub struct ClientIp {
     pub ip: String,
     /// "tunnel" (via cloudflared), "proxy" (another local reverse proxy), "local" or "direct"
     pub via: &'static str,
+    /// the browser reached us over HTTPS (through the tunnel / a TLS proxy)
+    pub https: bool,
 }
 
 /// Forwarding headers are only trusted from a proxy on this machine (cloudflared connects
@@ -44,15 +46,17 @@ fn client_ip(headers: &HeaderMap, peer: SocketAddr) -> ClientIp {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty() && v.len() <= 64)
         };
+        let https = hdr("x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https"));
         if let Some(ip) = hdr("cf-connecting-ip") {
-            return ClientIp { ip, via: "tunnel" };
+            // Cloudflare only serves the public hostname over HTTPS.
+            return ClientIp { ip, via: "tunnel", https: true };
         }
         if let Some(ip) = hdr("x-forwarded-for") {
-            return ClientIp { ip, via: "proxy" };
+            return ClientIp { ip, via: "proxy", https };
         }
-        return ClientIp { ip: peer_ip.to_string(), via: "local" };
+        return ClientIp { ip: peer_ip.to_string(), via: "local", https: false };
     }
-    ClientIp { ip: peer_ip.to_string(), via: "direct" }
+    ClientIp { ip: peer_ip.to_string(), via: "direct", https: false }
 }
 
 pub fn user_agent(headers: &HeaderMap) -> String {
@@ -102,7 +106,17 @@ pub struct Conn {
     pub since: u64,
 }
 
+/// Failed logins / sign-ups allowed per address in [`FAIL_WINDOW`] before it is blocked.
+const MAX_FAILS_PER_IP: usize = 10;
+/// Failures against one username (from anywhere) before each further try is slowed down.
+const SLOW_FAILS_PER_USER: usize = 5;
+const FAIL_WINDOW: u64 = 15 * 60;
+
 pub struct Monitor {
+    /// address -> times of recent failed logins / invite sign-ups
+    fails_ip: Mutex<HashMap<String, VecDeque<u64>>>,
+    /// username -> times of recent failed logins
+    fails_user: Mutex<HashMap<String, VecDeque<u64>>>,
     started: u64,
     ips: Mutex<HashMap<String, IpStat>>,
     events: Mutex<VecDeque<LoginEvent>>,
@@ -113,6 +127,8 @@ pub struct Monitor {
 impl Monitor {
     pub fn new() -> Self {
         Monitor {
+            fails_ip: Mutex::new(HashMap::new()),
+            fails_user: Mutex::new(HashMap::new()),
             started: now_secs(),
             ips: Mutex::new(HashMap::new()),
             events: Mutex::new(VecDeque::new()),
@@ -151,9 +167,62 @@ impl Monitor {
         }
     }
 
+    /// Seconds until this address may try again, if it has failed too often recently.
+    pub fn blocked_for(&self, c: &ClientIp) -> Option<u64> {
+        let now = now_secs();
+        let mut fails = self.fails_ip.lock().unwrap();
+        let q = fails.get_mut(&c.ip)?;
+        while q.front().is_some_and(|t| now - t > FAIL_WINDOW) {
+            q.pop_front();
+        }
+        (q.len() >= MAX_FAILS_PER_IP).then(|| FAIL_WINDOW.saturating_sub(now - q.front().copied().unwrap_or(now)).max(1))
+    }
+
+    /// Extra delay for a username that is being guessed from many addresses.
+    pub fn user_delay(&self, username: &str) -> Duration {
+        let now = now_secs();
+        let fails = self.fails_user.lock().unwrap();
+        let n = fails
+            .get(&username.to_ascii_lowercase())
+            .map_or(0, |q| q.iter().filter(|t| now - **t <= FAIL_WINDOW).count());
+        if n >= SLOW_FAILS_PER_USER { Duration::from_secs(3) } else { Duration::ZERO }
+    }
+
+    fn note_failure(&self, c: &ClientIp, username: &str) {
+        let now = now_secs();
+        let push = |map: &Mutex<HashMap<String, VecDeque<u64>>>, key: String| {
+            let mut m = map.lock().unwrap();
+            if m.len() > 10_000 {
+                m.retain(|_, q| q.back().is_some_and(|t| now - t <= FAIL_WINDOW));
+            }
+            let q = m.entry(key).or_default();
+            q.push_back(now);
+            while q.len() > 50 {
+                q.pop_front();
+            }
+        };
+        push(&self.fails_ip, c.ip.clone());
+        if !username.is_empty() {
+            push(&self.fails_user, username.to_ascii_lowercase());
+        }
+    }
+
     /// Record a login or sign-up attempt.
-    pub fn attempt(&self, c: &ClientIp, kind: &'static str, username: &str, result: Result<(), &str>) {
-        let username: String = username.chars().filter(|c| !c.is_control()).take(40).collect();
+    pub fn attempt(
+        &self,
+        c: &ClientIp,
+        kind: &'static str,
+        username: &str,
+        result: Result<(), &str>,
+    ) {
+        if result.is_err() {
+            self.note_failure(c, if kind == "login" { username } else { "" });
+        }
+        let username: String = username
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(40)
+            .collect();
         if let Some(s) = self.ips.lock().unwrap().get_mut(&c.ip) {
             match result {
                 Ok(()) => {
@@ -164,7 +233,10 @@ impl Monitor {
             }
         }
         if let Err(why) = result {
-            println!("Failed {kind} for '{username}' from {} ({}): {why}", c.ip, c.via);
+            println!(
+                "Failed {kind} for '{username}' from {} ({}): {why}",
+                c.ip, c.via
+            );
         }
         let mut ev = self.events.lock().unwrap();
         if ev.len() >= MAX_EVENTS {
@@ -210,10 +282,20 @@ impl Drop for ConnGuard {
 
 /// Middleware: work out the client address, count the request, and make the address
 /// available to handlers as `Extension<ClientIp>`.
-pub async fn track(State(st): St, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut req: Request, next: Next) -> Response {
+pub async fn track(
+    State(st): St,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    mut req: Request,
+    next: Next,
+) -> Response {
     let c = client_ip(req.headers(), peer);
-    let user = cookie_value(req.headers(), COOKIE)
-        .and_then(|t| st.sessions.lock().unwrap().get(&t).map(|s| s.username.clone()));
+    let user = cookie_value(req.headers(), COOKIE).and_then(|t| {
+        st.sessions
+            .lock()
+            .unwrap()
+            .get(&t)
+            .map(|s| s.username.clone())
+    });
     st.monitor.hit(&c, user, user_agent(req.headers()));
     req.extensions_mut().insert(c);
     next.run(req).await
@@ -235,7 +317,11 @@ struct SessionView {
     current: bool,
 }
 
-pub async fn get_status(AdminUser(_me): AdminUser, State(st): St, headers: HeaderMap) -> Json<serde_json::Value> {
+pub async fn get_status(
+    AdminUser(_me): AdminUser,
+    State(st): St,
+    headers: HeaderMap,
+) -> Json<serde_json::Value> {
     let now = now_secs();
     let my_token = cookie_value(&headers, COOKIE).unwrap_or_default();
 
@@ -267,12 +353,25 @@ pub async fn get_status(AdminUser(_me): AdminUser, State(st): St, headers: Heade
         let ips = st.monitor.ips.lock().unwrap();
         let mut v: Vec<&IpStat> = ips.values().collect();
         v.sort_by(|a, b| b.last.cmp(&a.last));
-        v.into_iter().map(|s| serde_json::to_value(s).unwrap()).collect()
+        v.into_iter()
+            .map(|s| serde_json::to_value(s).unwrap())
+            .collect()
     };
     ips.truncate(300);
 
-    let logins: Vec<LoginEvent> = st.monitor.events.lock().unwrap().iter().rev().cloned().collect();
-    let failed_24h = logins.iter().filter(|e| !e.ok && now.saturating_sub(e.time) < 86400).count();
+    let logins: Vec<LoginEvent> = st
+        .monitor
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .cloned()
+        .collect();
+    let failed_24h = logins
+        .iter()
+        .filter(|e| !e.ok && now.saturating_sub(e.time) < 86400)
+        .count();
 
     Json(serde_json::json!({
         "now": now,
@@ -288,7 +387,11 @@ pub async fn get_status(AdminUser(_me): AdminUser, State(st): St, headers: Heade
 }
 
 /// Log out one session (by its public id, not the cookie token).
-pub async fn kick_session(AdminUser(_me): AdminUser, State(st): St, Path(id): Path<String>) -> R<StatusCode> {
+pub async fn kick_session(
+    AdminUser(_me): AdminUser,
+    State(st): St,
+    Path(id): Path<String>,
+) -> R<StatusCode> {
     let mut sessions = st.sessions.lock().unwrap();
     let before = sessions.len();
     sessions.retain(|_, s| s.id != id);

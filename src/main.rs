@@ -17,7 +17,10 @@ use argon2::{
 use axum::{
     Form, Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Extension, FromRequestParts, Multipart, Path, Query, State, multipart::MultipartError},
+    extract::{
+        DefaultBodyLimit, Extension, FromRequestParts, Multipart, Path, Query, State,
+        multipart::MultipartError,
+    },
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{delete, get, post, put},
@@ -28,6 +31,8 @@ use tokio_util::io::ReaderStream;
 
 mod files;
 mod invites;
+mod messenger;
+mod quota;
 mod serial;
 mod status;
 mod uploads;
@@ -35,12 +40,16 @@ mod uploads;
 const APP_NAME: &str = "DebugShare";
 const COOKIE: &str = "debugshare_session";
 const SESSION_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+/// A login is never kept longer than this, even if it is used every day.
+const SESSION_MAX_AGE: u64 = 30 * 24 * 3600;
+const MIN_PASSWORD: usize = 8;
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const LOGIN_HTML: &str = include_str!("../static/login.html");
 const XTERM_JS: &str = include_str!("../static/vendor/xterm.js");
 const XTERM_CSS: &str = include_str!("../static/vendor/xterm.css");
 const XTERM_FIT_JS: &str = include_str!("../static/vendor/addon-fit.js");
+const MESSENGER_JS: &str = include_str!("../static/messenger.js");
 
 // ---------- state ----------
 
@@ -49,6 +58,9 @@ struct UserRec {
     username: String,
     hash: String,
     admin: bool,
+    /// Storage limit in bytes; None = the default, quota::UNLIMITED = no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quota: Option<u64>,
 }
 
 struct Session {
@@ -79,6 +91,8 @@ struct AppState {
     streams: serial::Streams,
     uploads: uploads::Uploads,
     monitor: status::Monitor,
+    usage: quota::UsageCache,
+    messenger: messenger::Hub,
 }
 
 type St = State<Arc<AppState>>;
@@ -137,7 +151,9 @@ fn verify_pw(pw: &str, hash: &str) -> bool {
 }
 
 async fn hash_pw_async(pw: String) -> String {
-    tokio::task::spawn_blocking(move || hash_pw(&pw)).await.unwrap()
+    tokio::task::spawn_blocking(move || hash_pw(&pw))
+        .await
+        .unwrap()
 }
 
 async fn verify_pw_async(pw: String, hash: String) -> bool {
@@ -234,7 +250,10 @@ async fn save_json<T: Serialize + ?Sized>(path: &FsPath, value: &T) -> std::io::
 }
 
 fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl AppState {
@@ -268,13 +287,20 @@ impl AppState {
                 last_seen: now_secs(),
             },
         );
-        self.session_cookie(&token, SESSION_TTL.as_secs())
+        self.session_cookie(&token, SESSION_TTL.as_secs(), c.https)
     }
 
-    fn session_cookie(&self, token: &str, max_age: u64) -> String {
+    /// Log out every session of `username` except the one with `keep` as its token.
+    fn drop_other_sessions(&self, username: &str, keep: &str) {
+        self.sessions.lock().unwrap().retain(|t, s| s.username != username || t == keep);
+    }
+
+    /// `Secure` (HTTPS-only) whenever the browser came over HTTPS, or always with
+    /// DEBUGSHARE_SECURE_COOKIE=1. LAN logins over plain http still work.
+    fn session_cookie(&self, token: &str, max_age: u64, https: bool) -> String {
         format!(
             "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{}",
-            if self.secure_cookie { "; Secure" } else { "" }
+            if self.secure_cookie || https { "; Secure" } else { "" }
         )
     }
 }
@@ -302,7 +328,7 @@ impl FromRequestParts<Arc<AppState>> for CurrentUser {
         let username = {
             let mut sessions = st.sessions.lock().unwrap();
             match sessions.get_mut(&token) {
-                Some(s) if s.expires > Instant::now() => {
+                Some(s) if s.expires > Instant::now() && now_secs().saturating_sub(s.created) < SESSION_MAX_AGE => {
                     s.expires = Instant::now() + SESSION_TTL;
                     s.last_seen = now_secs();
                     if let Some(c) = parts.extensions.get::<status::ClientIp>() {
@@ -347,8 +373,27 @@ impl FromRequestParts<Arc<AppState>> for AdminUser {
 
 // ---------- pages & login ----------
 
-async fn index(_u: CurrentUser) -> Html<String> {
-    Html(INDEX_HTML.replace("{{APP_NAME}}", APP_NAME))
+/// Changes whenever an embedded asset changes. Asset URLs carry it (`?v=`), so Cloudflare's
+/// and browsers' caches never serve an old script with a new page.
+fn asset_version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        let mut h: u64 = 0xcbf29ce484222325; // FNV-1a
+        for part in [XTERM_JS, XTERM_CSS, XTERM_FIT_JS, MESSENGER_JS] {
+            for b in part.bytes() {
+                h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+            }
+        }
+        format!("{:x}", h & 0xffff_ffff)
+    })
+}
+
+async fn index(_u: CurrentUser) -> Response {
+    (
+        [(header::CACHE_CONTROL, "no-cache")],
+        Html(INDEX_HTML.replace("{{APP_NAME}}", APP_NAME).replace("{{V}}", asset_version())),
+    )
+        .into_response()
 }
 
 async fn login_page() -> Html<String> {
@@ -361,7 +406,24 @@ struct LoginForm {
     password: String,
 }
 
-async fn login(State(st): St, Extension(c): Extension<status::ClientIp>, headers: HeaderMap, Form(f): Form<LoginForm>) -> Response {
+/// A real Argon2 hash to check against when the username doesn't exist, so unknown and
+/// known usernames take the same time (no guessing which accounts exist).
+fn dummy_hash() -> String {
+    static H: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    H.get_or_init(|| hash_pw(&random_hex(16))).clone()
+}
+
+async fn login(
+    State(st): St,
+    Extension(c): Extension<status::ClientIp>,
+    headers: HeaderMap,
+    Form(f): Form<LoginForm>,
+) -> Response {
+    if let Some(wait) = st.monitor.blocked_for(&c) {
+        println!("Blocked login from {} ({}): too many failures, {wait}s left", c.ip, c.via);
+        return Redirect::to(&format!("/login?locked={}", wait.div_ceil(60))).into_response();
+    }
+    tokio::time::sleep(st.monitor.user_delay(&f.username)).await;
     let hash = {
         let users = st.users.read().await;
         users
@@ -369,26 +431,34 @@ async fn login(State(st): St, Extension(c): Extension<status::ClientIp>, headers
             .find(|u| u.username == f.username)
             .map(|u| u.hash.clone())
     };
-    let result = match hash {
-        Some(h) => {
-            if verify_pw_async(f.password, h).await { Ok(()) } else { Err("wrong password") }
-        }
-        None => Err("unknown user"),
+    let known = hash.is_some();
+    let ok = verify_pw_async(f.password, hash.unwrap_or_else(dummy_hash)).await;
+    let result = match (known, ok) {
+        (true, true) => Ok(()),
+        (true, false) => Err("wrong password"),
+        (false, _) => Err("unknown user"),
     };
     st.monitor.attempt(&c, "login", &f.username, result);
     if result.is_err() {
         tokio::time::sleep(Duration::from_millis(500)).await;
         return Redirect::to("/login?error=1").into_response();
     }
-    ([(header::SET_COOKIE, st.start_session(f.username, &c, &headers))], Redirect::to("/")).into_response()
+    (
+        [(
+            header::SET_COOKIE,
+            st.start_session(f.username, &c, &headers),
+        )],
+        Redirect::to("/"),
+    )
+        .into_response()
 }
 
-async fn logout(State(st): St, headers: HeaderMap) -> Response {
+async fn logout(State(st): St, Extension(c): Extension<status::ClientIp>, headers: HeaderMap) -> Response {
     if let Some(t) = cookie_value(&headers, COOKIE) {
         st.sessions.lock().unwrap().remove(&t);
     }
     (
-        [(header::SET_COOKIE, st.session_cookie("", 0))],
+        [(header::SET_COOKIE, st.session_cookie("", 0, c.https))],
         Redirect::to("/login"),
     )
         .into_response()
@@ -396,7 +466,10 @@ async fn logout(State(st): St, headers: HeaderMap) -> Response {
 
 fn asset(ctype: &'static str, body: &'static str) -> Response {
     (
-        [(header::CONTENT_TYPE, ctype), (header::CACHE_CONTROL, "public, max-age=86400")],
+        [
+            (header::CONTENT_TYPE, ctype),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
         body,
     )
         .into_response()
@@ -404,8 +477,9 @@ fn asset(ctype: &'static str, body: &'static str) -> Response {
 
 // ---------- me ----------
 
-async fn me(u: CurrentUser) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "username": u.username, "admin": u.admin, "app": APP_NAME }))
+async fn me(u: CurrentUser, State(st): St) -> Json<serde_json::Value> {
+    let storage = quota::summary(&st, &u.username).await;
+    Json(serde_json::json!({ "username": u.username, "admin": u.admin, "app": APP_NAME, "storage": storage }))
 }
 
 #[derive(Deserialize)]
@@ -414,9 +488,14 @@ struct ChangePw {
     new: String,
 }
 
-async fn change_my_password(u: CurrentUser, State(st): St, Json(b): Json<ChangePw>) -> R<StatusCode> {
-    if b.new.len() < 6 {
-        return Err(AppError::bad("password must be at least 6 characters"));
+async fn change_my_password(
+    u: CurrentUser,
+    State(st): St,
+    headers: HeaderMap,
+    Json(b): Json<ChangePw>,
+) -> R<StatusCode> {
+    if b.new.len() < MIN_PASSWORD {
+        return Err(AppError::bad(format!("password must be at least {MIN_PASSWORD} characters")));
     }
     let old_hash = {
         let users = st.users.read().await;
@@ -427,7 +506,10 @@ async fn change_my_password(u: CurrentUser, State(st): St, Json(b): Json<ChangeP
             .unwrap_or_default()
     };
     if !verify_pw_async(b.current, old_hash).await {
-        return Err(AppError(StatusCode::FORBIDDEN, "current password is wrong".into()));
+        return Err(AppError(
+            StatusCode::FORBIDDEN,
+            "current password is wrong".into(),
+        ));
     }
     let new_hash = hash_pw_async(b.new).await;
     let mut users = st.users.write().await;
@@ -435,6 +517,9 @@ async fn change_my_password(u: CurrentUser, State(st): St, Json(b): Json<ChangeP
         x.hash = new_hash;
     }
     st.save_users(&users).await?;
+    drop(users);
+    // Anyone else logged in as you (another device, or someone who had your password) is logged out.
+    st.drop_other_sessions(&u.username, &cookie_value(&headers, COOKIE).unwrap_or_default());
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -444,19 +529,27 @@ async fn change_my_password(u: CurrentUser, State(st): St, Json(b): Json<ChangeP
 struct UserView {
     username: String,
     admin: bool,
+    used: u64,
+    /// effective limit (None = unlimited)
+    limit: Option<u64>,
+    /// the user's own setting: None = default
+    custom: Option<u64>,
 }
 
-async fn list_users(_a: AdminUser, State(st): St) -> Json<Vec<UserView>> {
-    let users = st.users.read().await;
-    Json(
-        users
-            .iter()
-            .map(|u| UserView {
-                username: u.username.clone(),
-                admin: u.admin,
-            })
-            .collect(),
-    )
+async fn list_users(_a: AdminUser, State(st): St) -> Json<serde_json::Value> {
+    let list: Vec<(String, bool, Option<u64>)> =
+        st.users.read().await.iter().map(|u| (u.username.clone(), u.admin, u.quota)).collect();
+    let mut out = Vec::new();
+    for (username, admin, custom) in list {
+        out.push(UserView {
+            used: quota::used(&st, &username).await,
+            limit: quota::limit(&st, &username).await,
+            username,
+            admin,
+            custom,
+        });
+    }
+    Json(serde_json::json!({ "users": out, "default_limit": quota::default_limit() }))
 }
 
 #[derive(Deserialize)]
@@ -469,14 +562,16 @@ struct NewUser {
 
 async fn create_user(_a: AdminUser, State(st): St, Json(b): Json<NewUser>) -> R<StatusCode> {
     if !valid_username(&b.username) {
-        return Err(AppError::bad("username: 1-32 chars, letters, digits, _ - ."));
+        return Err(AppError::bad(
+            "username: 1-32 chars, letters, digits, _ - .",
+        ));
     }
-    if b.password.len() < 6 {
-        return Err(AppError::bad("password must be at least 6 characters"));
+    if b.password.len() < MIN_PASSWORD {
+        return Err(AppError::bad(format!("password must be at least {MIN_PASSWORD} characters")));
     }
     let hash = hash_pw_async(b.password).await;
     let mut users = st.users.write().await;
-    if users.iter().any(|u| u.username == b.username) {
+    if users.iter().any(|u| u.username.eq_ignore_ascii_case(&b.username)) {
         return Err(AppError(StatusCode::CONFLICT, "user already exists".into()));
     }
     tokio::fs::create_dir_all(st.home(&b.username)).await?;
@@ -484,6 +579,7 @@ async fn create_user(_a: AdminUser, State(st): St, Json(b): Json<NewUser>) -> R<
         username: b.username,
         hash,
         admin: b.admin,
+        quota: None,
     });
     st.save_users(&users).await?;
     Ok(StatusCode::CREATED)
@@ -493,6 +589,8 @@ async fn create_user(_a: AdminUser, State(st): St, Json(b): Json<NewUser>) -> R<
 struct UpdateUser {
     password: Option<String>,
     admin: Option<bool>,
+    /// "5G", "500M", "unlimited" or "default"
+    quota: Option<String>,
 }
 
 async fn update_user(
@@ -504,9 +602,10 @@ async fn update_user(
     if b.admin == Some(false) && name == me.username {
         return Err(AppError::bad("you can't remove your own admin rights"));
     }
+    let relogin = b.password.is_some() || b.admin.is_some();
     let new_hash = match b.password {
-        Some(p) if p.len() < 6 => {
-            return Err(AppError::bad("password must be at least 6 characters"));
+        Some(p) if p.len() < MIN_PASSWORD => {
+            return Err(AppError::bad(format!("password must be at least {MIN_PASSWORD} characters")));
         }
         Some(p) => Some(hash_pw_async(p).await),
         None => None,
@@ -522,15 +621,23 @@ async fn update_user(
     if let Some(a) = b.admin {
         u.admin = a;
     }
+    if let Some(q) = &b.quota {
+        u.quota = quota::parse_size(q).map_err(AppError::bad)?;
+    }
     st.save_users(&users).await?;
     drop(users);
-    if name != me.username {
+    // A new password or changed rights take effect immediately (a quota change doesn't need it).
+    if name != me.username && relogin {
         st.drop_sessions_for(&name);
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn delete_user(AdminUser(me): AdminUser, State(st): St, Path(name): Path<String>) -> R<StatusCode> {
+async fn delete_user(
+    AdminUser(me): AdminUser,
+    State(st): St,
+    Path(name): Path<String>,
+) -> R<StatusCode> {
     if name == me.username {
         return Err(AppError::bad("you can't delete yourself"));
     }
@@ -543,7 +650,9 @@ async fn delete_user(AdminUser(me): AdminUser, State(st): St, Path(name): Path<S
     st.save_users(&users).await?;
     drop(users);
     st.drop_sessions_for(&name);
+    quota::forget(&st, &name);
     files::forget_user(&st, &name).await?;
+    messenger::forget_user(&st, &name).await?;
     // Their private files go with them.
     let home = st.home(&name);
     if tokio::fs::metadata(&home).await.is_ok() {
@@ -552,13 +661,68 @@ async fn delete_user(AdminUser(me): AdminUser, State(st): St, Path(name): Path<S
     Ok(StatusCode::NO_CONTENT)
 }
 
+// ---------- browser security ----------
+
+/// Runs on every request:
+/// * refuses state-changing requests sent from another site (on top of SameSite=Strict
+///   cookies and JSON-only APIs);
+/// * adds headers that stop framing (clickjacking), MIME sniffing, and loading scripts or
+///   connections from anywhere but this site.
+async fn security(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use axum::http::{HeaderValue, Method};
+    let unsafe_method = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    let cross_site = req.headers().get("sec-fetch-site").is_some_and(|v| v == "cross-site");
+    if unsafe_method && (cross_site || !serial::origin_ok(req.headers())) {
+        return AppError(StatusCode::FORBIDDEN, "cross-site request refused".into()).into_response();
+    }
+    let https = req.extensions().get::<status::ClientIp>().is_some_and(|c| c.https);
+    // Same-host WebSockets, spelled out for browsers whose 'self' doesn't cover ws:/wss:.
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .filter(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)))
+        .unwrap_or("")
+        .to_string();
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    let csp = format!(
+        "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; \
+         connect-src 'self'{}; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+        if host.is_empty() { String::new() } else { format!(" ws://{host} wss://{host}") }
+    );
+    let mut set = |k: &'static str, v: &str| {
+        if !h.contains_key(k) {
+            if let Ok(v) = HeaderValue::from_str(v) {
+                h.insert(k, v);
+            }
+        }
+    };
+    set("content-security-policy", &csp);
+    set("x-content-type-options", "nosniff");
+    set("x-frame-options", "DENY");
+    set("referrer-policy", "same-origin");
+    set("cross-origin-opener-policy", "same-origin");
+    set(
+        "permissions-policy",
+        "camera=(self), microphone=(self), display-capture=(self), serial=(self), geolocation=(), payment=(), usb=()",
+    );
+    if https {
+        set("strict-transport-security", "max-age=15552000");
+    }
+    res
+}
+
 // ---------- main ----------
 
 #[tokio::main]
 async fn main() {
     let bind = std::env::var("DEBUGSHARE_BIND").unwrap_or_else(|_| "0.0.0.0:8090".into());
-    let data_dir = PathBuf::from(std::env::var("DEBUGSHARE_DATA").unwrap_or_else(|_| "./data".into()));
-    let secure_cookie = std::env::var("DEBUGSHARE_SECURE_COOKIE").is_ok_and(|v| v == "1" || v == "true");
+    let data_dir =
+        PathBuf::from(std::env::var("DEBUGSHARE_DATA").unwrap_or_else(|_| "./data".into()));
+    let secure_cookie =
+        std::env::var("DEBUGSHARE_SECURE_COOKIE").is_ok_and(|v| v == "1" || v == "true");
 
     let home_dir = data_dir.join("home");
     let tmp_dir = data_dir.join("tmp");
@@ -597,6 +761,8 @@ async fn main() {
         streams: Mutex::new(HashMap::new()),
         uploads: Mutex::new(HashMap::new()),
         monitor: status::Monitor::new(),
+        usage: Mutex::new(HashMap::new()),
+        messenger: messenger::Hub::load(&data_dir),
     });
 
     // First run: create an admin account.
@@ -611,8 +777,12 @@ async fn main() {
                 username: "admin".into(),
                 hash: hash_pw(&pw),
                 admin: true,
+                quota: None,
             });
-            state.save_users(&users).await.expect("cannot write users.json");
+            state
+                .save_users(&users)
+                .await
+                .expect("cannot write users.json");
             if generated {
                 println!("Created initial user 'admin' with password: {pw}");
             } else {
@@ -634,38 +804,83 @@ async fn main() {
         .route("/logout", post(logout))
         .route("/api/me", get(me))
         .route("/api/me/password", post(change_my_password))
-        .route("/static/xterm.js", get(|| async { asset("text/javascript", XTERM_JS) }))
-        .route("/static/xterm.css", get(|| async { asset("text/css", XTERM_CSS) }))
-        .route("/static/addon-fit.js", get(|| async { asset("text/javascript", XTERM_FIT_JS) }))
+        .route(
+            "/static/xterm.js",
+            get(|| async { asset("text/javascript", XTERM_JS) }),
+        )
+        .route(
+            "/static/xterm.css",
+            get(|| async { asset("text/css", XTERM_CSS) }),
+        )
+        .route(
+            "/static/addon-fit.js",
+            get(|| async { asset("text/javascript", XTERM_FIT_JS) }),
+        )
         .route("/api/files", get(files::list).delete(files::delete))
         .route("/api/folders", post(files::mkdir))
-        .route("/api/upload", post(files::upload).layer(DefaultBodyLimit::disable()))
+        .route(
+            "/api/upload",
+            post(files::upload).layer(DefaultBodyLimit::disable()),
+        )
         .route("/api/upload/start", post(uploads::start))
-        .route("/api/upload/{id}", put(uploads::put_chunk).delete(uploads::cancel).layer(DefaultBodyLimit::disable()))
+        .route(
+            "/api/upload/{id}",
+            put(uploads::put_chunk)
+                .delete(uploads::cancel)
+                .layer(DefaultBodyLimit::disable()),
+        )
         .route("/api/upload/{id}/finish", post(uploads::finish))
         .route("/files/{root}", get(files::download_root))
         .route("/files/{root}/{*path}", get(files::download))
         .route("/api/people", get(files::people))
         .route("/api/shared-with-me", get(files::shared_with_me))
-        .route("/api/shares", get(files::my_shares).post(files::create_share))
+        .route(
+            "/api/shares",
+            get(files::my_shares).post(files::create_share),
+        )
         .route("/api/shares/{id}", delete(files::delete_share))
         .route("/api/users", get(list_users).post(create_user))
         .route("/api/users/{name}", put(update_user).delete(delete_user))
         .route("/api/streams", get(serial::list))
         .route("/ws/serial/publish", get(serial::publish))
         .route("/ws/serial/view/{id}", get(serial::view))
+        .route("/api/friends", get(messenger::list_friends))
+        .route("/api/friends/request", post(messenger::request))
+        .route("/api/friends/accept", post(messenger::accept))
+        .route("/api/friends/{user}", delete(messenger::remove))
+        .route(
+            "/api/convs",
+            get(messenger::list_convs).post(messenger::create_group),
+        )
+        .route("/api/convs/{id}", put(messenger::edit_group))
+        .route("/api/convs/{id}/leave", post(messenger::leave_group))
+        .route("/api/chat/{conv}", get(messenger::history))
+        .route("/api/chat/{conv}/read", post(messenger::mark_read))
+        .route("/api/chat/{conv}/file/{id}", get(messenger::attachment))
+        .route("/ws/call/{id}", get(messenger::media_socket))
+        .route("/api/ice", get(messenger::ice))
+        .route("/ws/messenger", get(messenger::socket))
+        .route(
+            "/static/messenger.js",
+            get(|| async { asset("text/javascript", MESSENGER_JS) }),
+        )
         .route("/api/status", get(status::get_status))
         .route("/api/status/sessions/{id}", delete(status::kick_session))
+        .layer(axum::middleware::from_fn(security))
         .layer(axum::middleware::from_fn_with_state(state.clone(), status::track))
         .with_state(state.clone());
 
-    tokio::spawn(uploads::reaper(state));
+    tokio::spawn(uploads::reaper(state.clone()));
+    tokio::spawn(quota::resync(state));
 
     let listener = tokio::net::TcpListener::bind(&bind)
         .await
         .unwrap_or_else(|e| panic!("cannot bind {bind}: {e}"));
     println!("{APP_NAME} listening on http://{bind}");
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-        .await
-        .unwrap();
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    .unwrap();
 }

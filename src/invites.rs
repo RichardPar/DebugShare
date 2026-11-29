@@ -29,16 +29,25 @@ fn new_code() -> String {
     let mut buf = [0u8; CODE_LEN];
     OsRng.fill_bytes(&mut buf);
     // 256 % 31 bias is negligible for an invite code.
-    buf.iter().map(|b| ALPHABET[*b as usize % ALPHABET.len()] as char).collect()
+    buf.iter()
+        .map(|b| ALPHABET[*b as usize % ALPHABET.len()] as char)
+        .collect()
 }
 
 /// Accept "abcd-efgh-jkmn", " ABCD EFGH JKMN " etc.
 fn canonical(code: &str) -> String {
-    code.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
+    code.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
 }
 
 fn pretty(code: &str) -> String {
-    code.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-")
+    code.as_bytes()
+        .chunks(4)
+        .map(|c| String::from_utf8_lossy(c).into_owned())
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 #[derive(Serialize)]
@@ -100,7 +109,11 @@ fn default_uses() -> u32 {
     1
 }
 
-pub async fn create(AdminUser(me): AdminUser, State(st): St, Json(b): Json<NewInvite>) -> R<Json<InviteView>> {
+pub async fn create(
+    AdminUser(me): AdminUser,
+    State(st): St,
+    Json(b): Json<NewInvite>,
+) -> R<Json<InviteView>> {
     if !(1..=100).contains(&b.uses) {
         return Err(AppError::bad("uses must be between 1 and 100"));
     }
@@ -110,7 +123,14 @@ pub async fn create(AdminUser(me): AdminUser, State(st): St, Json(b): Json<NewIn
     let now = now_secs();
     let inv = Invite {
         code: new_code(),
-        note: b.note.chars().filter(|c| !c.is_control()).take(80).collect::<String>().trim().to_string(),
+        note: b
+            .note
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(80)
+            .collect::<String>()
+            .trim()
+            .to_string(),
         created_by: me.username,
         created: now,
         expires: (b.days > 0).then(|| now + b.days * 86400),
@@ -139,7 +159,10 @@ pub async fn revoke(_a: AdminUser, State(st): St, Path(code): Path<String>) -> R
 
 pub async fn signup_page() -> Response {
     (
-        [(header::REFERRER_POLICY, "no-referrer"), (header::CACHE_CONTROL, "no-store")],
+        [
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         Html(SIGNUP_HTML.replace("{{APP_NAME}}", APP_NAME)),
     )
         .into_response()
@@ -153,7 +176,10 @@ pub struct SignupBody {
 }
 
 fn bad_code() -> AppError {
-    AppError(StatusCode::FORBIDDEN, "that invite code is not valid (wrong, expired or already used)".into())
+    AppError(
+        StatusCode::FORBIDDEN,
+        "that invite code is not valid (wrong, expired or already used)".into(),
+    )
 }
 
 pub async fn signup(
@@ -162,20 +188,34 @@ pub async fn signup(
     headers: HeaderMap,
     Json(b): Json<SignupBody>,
 ) -> R<Response> {
+    if let Some(wait) = st.monitor.blocked_for(&c) {
+        return Err(AppError(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("too many failed attempts – try again in {} min", wait.div_ceil(60)),
+        ));
+    }
     let code = canonical(&b.code);
     let username = b.username.trim().to_string();
 
-    let code_ok = st.invites.read().await.iter().any(|i| i.code == code && i.usable(now_secs()));
+    let code_ok = st
+        .invites
+        .read()
+        .await
+        .iter()
+        .any(|i| i.code == code && i.usable(now_secs()));
     if !code_ok {
-        st.monitor.attempt(&c, "sign-up", &username, Err("bad invite code"));
+        st.monitor
+            .attempt(&c, "sign-up", &username, Err("bad invite code"));
         tokio::time::sleep(Duration::from_millis(700)).await; // slow down guessing
         return Err(bad_code());
     }
     if !valid_username(&username) {
-        return Err(AppError::bad("username: 1-32 chars, letters, digits, _ - . (starting with a letter or digit)"));
+        return Err(AppError::bad(
+            "username: 1-32 chars, letters, digits, _ - . (starting with a letter or digit)",
+        ));
     }
-    if b.password.len() < 6 {
-        return Err(AppError::bad("password must be at least 6 characters"));
+    if b.password.len() < MIN_PASSWORD {
+        return Err(AppError::bad(format!("password must be at least {MIN_PASSWORD} characters")));
     }
     let hash = hash_pw_async(b.password).await;
 
@@ -183,9 +223,16 @@ pub async fn signup(
     {
         let mut users = st.users.write().await;
         let mut invites = st.invites.write().await;
-        if users.iter().any(|u| u.username.eq_ignore_ascii_case(&username)) {
-            st.monitor.attempt(&c, "sign-up", &username, Err("username taken"));
-            return Err(AppError(StatusCode::CONFLICT, "that username is taken".into()));
+        if users
+            .iter()
+            .any(|u| u.username.eq_ignore_ascii_case(&username))
+        {
+            st.monitor
+                .attempt(&c, "sign-up", &username, Err("username taken"));
+            return Err(AppError(
+                StatusCode::CONFLICT,
+                "that username is taken".into(),
+            ));
         }
         let inv = invites
             .iter_mut()
@@ -193,11 +240,23 @@ pub async fn signup(
             .ok_or_else(bad_code)?;
         inv.used_by.push(username.clone());
         tokio::fs::create_dir_all(st.home(&username)).await?;
-        users.push(UserRec { username: username.clone(), hash, admin: false });
+        users.push(UserRec {
+            username: username.clone(),
+            hash,
+            admin: false,
+            quota: None,
+        });
         st.save_users(&users).await?;
         save_json(&st.invites_path, &*invites).await?;
     }
-    println!("New account '{username}' created with an invite code from {} ({})", c.ip, c.via);
+    println!(
+        "New account '{username}' created with an invite code from {} ({})",
+        c.ip, c.via
+    );
     st.monitor.attempt(&c, "sign-up", &username, Ok(()));
-    Ok(([(header::SET_COOKIE, st.start_session(username, &c, &headers))], StatusCode::NO_CONTENT).into_response())
+    Ok((
+        [(header::SET_COOKIE, st.start_session(username, &c, &headers))],
+        StatusCode::NO_CONTENT,
+    )
+        .into_response())
 }

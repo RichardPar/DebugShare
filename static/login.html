@@ -24,6 +24,7 @@
 <form method="post" action="/login">
   <h1>{{APP_NAME}}</h1>
   <div class="err" id="err">Wrong username or password.</div>
+  <div class="err" id="locked">Too many failed attempts from your network. Try again in <span id="mins"></span> minutes.</div>
   <label>Username <input name="username" autocomplete="username" required autofocus></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   <button type="submit">Log in</button>
@@ -31,7 +32,9 @@
   <div class="alt">Forgot your password? Ask an admin to reset it.</div>
 </form>
 <script>
-  if (new URLSearchParams(location.search).has('error')) document.getElementById('err').style.display = 'block';
+  const q = new URLSearchParams(location.search);
+  if (q.has('error')) document.getElementById('err').style.display = 'block';
+  if (q.has('locked')) { document.getElementById('mins').textContent = parseInt(q.get('locked')) || 15; document.getElementById('locked').style.display = 'block'; }
 </script>
 </body>
 </html>

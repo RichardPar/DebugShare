@@ -23,9 +23,13 @@ pub const CHUNK: u64 = 32 * 1024 * 1024;
 const MAX_CHUNK: u64 = 96 * 1024 * 1024;
 /// Unfinished uploads untouched for this long are thrown away.
 const IDLE: Duration = Duration::from_secs(2 * 3600);
+/// Unfinished uploads one user may have at once.
+const MAX_OPEN_PER_USER: usize = 32;
 
 pub struct UploadSess {
     user: String,
+    /// whose space it goes into (who pays for the storage)
+    owner: String,
     root: String,
     dir: String,
     name: String,
@@ -39,7 +43,11 @@ pub struct UploadSess {
 pub type Uploads = Mutex<HashMap<String, UploadSess>>;
 
 fn conflict(msg: &str, received: u64) -> Response {
-    (StatusCode::CONFLICT, Json(serde_json::json!({ "error": msg, "received": received }))).into_response()
+    (
+        StatusCode::CONFLICT,
+        Json(serde_json::json!({ "error": msg, "received": received })),
+    )
+        .into_response()
 }
 
 fn no_upload() -> AppError {
@@ -56,15 +64,29 @@ pub struct StartBody {
     size: u64,
 }
 
-pub async fn start(u: CurrentUser, State(st): St, Json(b): Json<StartBody>) -> R<Json<serde_json::Value>> {
+pub async fn start(
+    u: CurrentUser,
+    State(st): St,
+    Json(b): Json<StartBody>,
+) -> R<Json<serde_json::Value>> {
     files::check_writable(&st, &u.username, &b.root, &b.dir).await?;
+    let owner = files::owner_of(&st, &u.username, &b.root).await?;
+    quota::check(&st, &owner, &u.username, b.size, reserved(&st, &owner, None)).await?;
     let name = sanitize(&b.name).ok_or_else(|| AppError::bad("invalid file name"))?;
+    let open = st.uploads.lock().unwrap().values().filter(|s| s.user == u.username).count();
+    if open >= MAX_OPEN_PER_USER {
+        return Err(AppError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many uploads in progress – wait for some to finish".into(),
+        ));
+    }
     let id = random_hex(16);
     let tmp = st.tmp_dir.join(format!("chunked-{id}"));
     tokio::fs::File::create(&tmp).await?;
     st.uploads.lock().unwrap().insert(
         id.clone(),
         UploadSess {
+            owner,
             user: u.username,
             root: b.root,
             dir: b.dir,
@@ -153,15 +175,28 @@ async fn write_chunk(tmp: &FsPath, offset: u64, size: u64, body: Body) -> R<u64>
     Ok(n)
 }
 
-pub async fn finish(u: CurrentUser, State(st): St, Path(id): Path<String>) -> R<Json<serde_json::Value>> {
+pub async fn finish(
+    u: CurrentUser,
+    State(st): St,
+    Path(id): Path<String>,
+) -> R<Json<serde_json::Value>> {
     let sess = {
         let mut ups = st.uploads.lock().unwrap();
-        let s = ups.get(&id).filter(|s| s.user == u.username).ok_or_else(no_upload)?;
+        let s = ups
+            .get(&id)
+            .filter(|s| s.user == u.username)
+            .ok_or_else(no_upload)?;
         if s.busy {
-            return Err(AppError(StatusCode::CONFLICT, "a chunk is still being written".into()));
+            return Err(AppError(
+                StatusCode::CONFLICT,
+                "a chunk is still being written".into(),
+            ));
         }
         if s.received != s.size {
-            return Err(AppError::bad(format!("incomplete: {} of {} bytes", s.received, s.size)));
+            return Err(AppError::bad(format!(
+                "incomplete: {} of {} bytes",
+                s.received, s.size
+            )));
         }
         ups.remove(&id).unwrap()
     };
@@ -173,8 +208,13 @@ pub async fn finish(u: CurrentUser, State(st): St, Path(id): Path<String>) -> R<
             return Err(e);
         }
     };
+    // Re-check the quota too (other uploads may have finished meanwhile).
+    if let Err(e) = quota::check(&st, &sess.owner, &u.username, sess.size, reserved(&st, &sess.owner, None)).await {
+        let _ = tokio::fs::remove_file(&sess.tmp).await;
+        return Err(e);
+    }
     tokio::fs::create_dir_all(&dest).await?;
-    let (tmp, name) = (sess.tmp, sess.name);
+    let (tmp, name, owner, size) = (sess.tmp, sess.name, sess.owner, sess.size);
     let saved = tokio::task::spawn_blocking(move || {
         let r = place_file(&dest, &tmp, &name);
         if r.is_err() {
@@ -184,6 +224,7 @@ pub async fn finish(u: CurrentUser, State(st): St, Path(id): Path<String>) -> R<
     })
     .await
     .unwrap()?;
+    quota::adjust(&st, &owner, size as i64);
     Ok(Json(serde_json::json!({ "name": saved })))
 }
 
@@ -213,7 +254,10 @@ pub async fn reaper(st: Arc<AppState>) {
                 .filter(|(_, s)| !s.busy && s.touched.elapsed() > IDLE)
                 .map(|(k, _)| k.clone())
                 .collect();
-            dead.into_iter().filter_map(|k| ups.remove(&k)).map(|s| s.tmp).collect()
+            dead.into_iter()
+                .filter_map(|k| ups.remove(&k))
+                .map(|s| s.tmp)
+                .collect()
         };
         for p in stale {
             let _ = tokio::fs::remove_file(p).await;
@@ -227,7 +271,11 @@ pub fn summary(st: &AppState) -> Vec<serde_json::Value> {
     let mut v: Vec<_> = ups
         .values()
         .map(|s| {
-            let path = if s.dir.is_empty() { s.name.clone() } else { format!("{}/{}", s.dir, s.name) };
+            let path = if s.dir.is_empty() {
+                s.name.clone()
+            } else {
+                format!("{}/{}", s.dir, s.name)
+            };
             serde_json::json!({
                 "user": s.user,
                 "path": path,
@@ -240,4 +288,15 @@ pub fn summary(st: &AppState) -> Vec<serde_json::Value> {
         .collect();
     v.sort_by_key(|j| j["idle_secs"].as_u64());
     v
+}
+
+/// Bytes promised to unfinished uploads into `owner`'s space (optionally not counting one).
+pub fn reserved(st: &AppState, owner: &str, except: Option<&str>) -> u64 {
+    st.uploads
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(id, s)| s.owner == owner && except != Some(id.as_str()))
+        .map(|(_, s)| s.size)
+        .sum()
 }

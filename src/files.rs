@@ -29,11 +29,14 @@ impl AppState {
 
 /// "a//b/" -> "a/b"
 pub fn norm(rel: &str) -> String {
-    rel.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/")
+    rel.split('/')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Join a relative path onto `base`, rejecting anything that could escape it.
-fn join_safe(base: &FsPath, rel: &str) -> R<PathBuf> {
+pub fn join_safe(base: &FsPath, rel: &str) -> R<PathBuf> {
     let mut p = base.to_path_buf();
     for seg in rel.split('/').filter(|s| !s.is_empty()) {
         if sanitize(seg).as_deref() != Some(seg) {
@@ -113,7 +116,11 @@ struct Entry {
     shared_with: Vec<String>,
 }
 
-pub async fn list(u: CurrentUser, State(st): St, Query(q): Query<LocQuery>) -> R<Json<serde_json::Value>> {
+pub async fn list(
+    u: CurrentUser,
+    State(st): St,
+    Query(q): Query<LocQuery>,
+) -> R<Json<serde_json::Value>> {
     let loc = locate(&st, &u.username, &q.root).await?;
     if loc.file_share {
         return Err(AppError::bad("not a folder"));
@@ -129,13 +136,21 @@ pub async fn list(u: CurrentUser, State(st): St, Query(q): Query<LocQuery>) -> R
         if name.starts_with('.') {
             continue;
         }
-        let Ok(md) = tokio::fs::metadata(e.path()).await else { continue };
+        let Ok(md) = tokio::fs::metadata(e.path()).await else {
+            continue;
+        };
         let owner_path = join_rel(&join_rel(&loc.prefix, &rel), &name);
         let shared_with = if loc.owner == u.username {
             shares
                 .iter()
                 .filter(|s| s.owner == u.username && s.path == owner_path)
-                .map(|s| if s.write { format!("{} (edit)", s.user) } else { s.user.clone() })
+                .map(|s| {
+                    if s.write {
+                        format!("{} (edit)", s.user)
+                    } else {
+                        s.user.clone()
+                    }
+                })
                 .collect()
         } else {
             Vec::new()
@@ -153,13 +168,24 @@ pub async fn list(u: CurrentUser, State(st): St, Query(q): Query<LocQuery>) -> R
             shared_with,
         });
     }
-    entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-    Ok(Json(serde_json::json!({ "owner": loc.owner, "write": loc.write, "entries": entries })))
+    entries.sort_by(|a, b| {
+        b.dir
+            .cmp(&a.dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(Json(
+        serde_json::json!({ "owner": loc.owner, "write": loc.write, "entries": entries }),
+    ))
 }
 
 // ---------- upload / mkdir / delete ----------
 
 /// Resolve an upload destination folder, failing unless the user may write there.
+/// Whose space a location belongs to (who pays for the storage).
+pub async fn owner_of(st: &AppState, user: &str, root: &str) -> R<String> {
+    Ok(locate(st, user, root).await?.owner)
+}
+
 pub async fn check_writable(st: &AppState, user: &str, root: &str, dir: &str) -> R<PathBuf> {
     let loc = locate(st, user, root).await?;
     if loc.file_share || !loc.write {
@@ -168,11 +194,25 @@ pub async fn check_writable(st: &AppState, user: &str, root: &str, dir: &str) ->
     join_safe(&loc.base, &norm(dir))
 }
 
-pub async fn upload(u: CurrentUser, State(st): St, Query(q): Query<LocQuery>, mut mp: Multipart) -> R<Json<Vec<String>>> {
+pub async fn upload(
+    u: CurrentUser,
+    State(st): St,
+    Query(q): Query<LocQuery>,
+    headers: HeaderMap,
+    mut mp: Multipart,
+) -> R<Json<Vec<String>>> {
     let loc = locate(&st, &u.username, &q.root).await?;
     if loc.file_share || !loc.write {
         return Err(read_only());
     }
+    // Quota: refuse early if the request is clearly too big, and stop mid-stream otherwise.
+    let reserved = uploads::reserved(&st, &loc.owner, None);
+    let declared = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+        .unwrap_or(0);
+    quota::check(&st, &loc.owner, &u.username, declared, reserved).await?;
+    let mut room = quota::remaining(&st, &loc.owner, reserved).await;
     let dest = join_safe(&loc.base, &norm(&q.dir))?;
     tokio::fs::create_dir_all(&dest).await?;
 
@@ -183,8 +223,16 @@ pub async fn upload(u: CurrentUser, State(st): St, Query(q): Query<LocQuery>, mu
         };
         let tmp = st.tmp_dir.join(random_hex(12));
         let mut f = tokio::fs::File::create(&tmp).await?;
+        let mut written = 0u64;
         let res: R<()> = async {
             while let Some(chunk) = field.chunk().await? {
+                written += chunk.len() as u64;
+                if room.is_some_and(|r| written > r) {
+                    return Err(quota::check(&st, &loc.owner, &u.username, written, reserved)
+                        .await
+                        .err()
+                        .unwrap_or_else(|| AppError(StatusCode::PAYLOAD_TOO_LARGE, "storage quota exceeded".into())));
+                }
                 f.write_all(&chunk).await?;
             }
             f.flush().await?;
@@ -200,6 +248,8 @@ pub async fn upload(u: CurrentUser, State(st): St, Query(q): Query<LocQuery>, mu
         let final_name = tokio::task::spawn_blocking(move || place_file(&dest, &tmp, &name))
             .await
             .unwrap()?;
+        quota::adjust(&st, &loc.owner, written as i64);
+        room = room.map(|r| r.saturating_sub(written));
         saved.push(final_name);
     }
     if saved.is_empty() {
@@ -250,11 +300,13 @@ pub async fn delete(u: CurrentUser, State(st): St, Query(q): Query<PathQuery>) -
     }
     let p = join_safe(&loc.base, &rel)?;
     let md = tokio::fs::metadata(&p).await.map_err(|_| not_found())?;
+    let freed = quota::size_of(p.clone()).await;
     if md.is_dir() {
         tokio::fs::remove_dir_all(&p).await?;
     } else {
         tokio::fs::remove_file(&p).await?;
     }
+    quota::adjust(&st, &loc.owner, -(freed as i64));
     forget_path(&st, &loc.owner, &join_rel(&loc.prefix, &rel)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -265,7 +317,11 @@ pub async fn download_root(u: CurrentUser, State(st): St, Path(root): Path<Strin
     serve(&st, &u.username, &root, "").await
 }
 
-pub async fn download(u: CurrentUser, State(st): St, Path((root, path)): Path<(String, String)>) -> R<Response> {
+pub async fn download(
+    u: CurrentUser,
+    State(st): St,
+    Path((root, path)): Path<(String, String)>,
+) -> R<Response> {
     serve(&st, &u.username, &root, &path).await
 }
 
@@ -285,12 +341,18 @@ async fn serve(st: &AppState, user: &str, root: &str, path: &str) -> R<Response>
     if !md.is_file() {
         return Err(not_found());
     }
-    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_string()),
             (header::CONTENT_LENGTH, md.len().to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename*=UTF-8''{}", percent_encode(&name))),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename*=UTF-8''{}", percent_encode(&name)),
+            ),
         ],
         Body::from_stream(ReaderStream::with_capacity(file, 256 * 1024)),
     )
@@ -302,7 +364,13 @@ async fn serve(st: &AppState, user: &str, root: &str, path: &str) -> R<Response>
 /// Other users you can share with.
 pub async fn people(u: CurrentUser, State(st): St) -> Json<Vec<String>> {
     let users = st.users.read().await;
-    Json(users.iter().map(|x| x.username.clone()).filter(|n| *n != u.username).collect())
+    Json(
+        users
+            .iter()
+            .map(|x| x.username.clone())
+            .filter(|n| *n != u.username)
+            .collect(),
+    )
 }
 
 pub async fn shared_with_me(u: CurrentUser, State(st): St) -> Json<Vec<serde_json::Value>> {
@@ -322,13 +390,24 @@ pub async fn shared_with_me(u: CurrentUser, State(st): St) -> Json<Vec<serde_jso
             })
         })
         .collect();
-    out.sort_by_key(|v| (v["owner"].as_str().unwrap_or("").to_string(), v["name"].as_str().unwrap_or("").to_lowercase()));
+    out.sort_by_key(|v| {
+        (
+            v["owner"].as_str().unwrap_or("").to_string(),
+            v["name"].as_str().unwrap_or("").to_lowercase(),
+        )
+    });
     Json(out)
 }
 
 pub async fn my_shares(u: CurrentUser, State(st): St) -> Json<Vec<ShareRec>> {
     let shares = st.shares.read().await;
-    Json(shares.iter().filter(|s| s.owner == u.username).cloned().collect())
+    Json(
+        shares
+            .iter()
+            .filter(|s| s.owner == u.username)
+            .cloned()
+            .collect(),
+    )
 }
 
 #[derive(Deserialize)]
@@ -340,7 +419,11 @@ pub struct NewShare {
 }
 
 /// Share one of your own items with a user (or update the access level if already shared).
-pub async fn create_share(u: CurrentUser, State(st): St, Json(b): Json<NewShare>) -> R<Json<ShareRec>> {
+pub async fn create_share(
+    u: CurrentUser,
+    State(st): St,
+    Json(b): Json<NewShare>,
+) -> R<Json<ShareRec>> {
     let rel = norm(&b.path);
     if rel.is_empty() {
         return Err(AppError::bad("pick a file or folder to share"));
@@ -351,7 +434,10 @@ pub async fn create_share(u: CurrentUser, State(st): St, Json(b): Json<NewShare>
         return Err(AppError::bad("no such user"));
     }
     let mut shares = st.shares.write().await;
-    let rec = match shares.iter_mut().find(|s| s.owner == u.username && s.path == rel && s.user == b.user) {
+    let rec = match shares
+        .iter_mut()
+        .find(|s| s.owner == u.username && s.path == rel && s.user == b.user)
+    {
         Some(s) => {
             s.write = b.write && s.dir;
             s.clone()
@@ -377,7 +463,10 @@ pub async fn create_share(u: CurrentUser, State(st): St, Json(b): Json<NewShare>
 /// The owner (or an admin) can revoke a share; the recipient can also remove it from their list.
 pub async fn delete_share(u: CurrentUser, State(st): St, Path(id): Path<String>) -> R<StatusCode> {
     let mut shares = st.shares.write().await;
-    let i = shares.iter().position(|s| s.id == id).ok_or_else(not_found)?;
+    let i = shares
+        .iter()
+        .position(|s| s.id == id)
+        .ok_or_else(not_found)?;
     let s = &shares[i];
     if s.owner != u.username && s.user != u.username && !u.admin {
         return Err(AppError(StatusCode::FORBIDDEN, "not your share".into()));
