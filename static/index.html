@@ -24,7 +24,7 @@
   .hbtn.on { color:var(--accent); background:color-mix(in srgb, var(--accent) 15%, transparent); }
   .hdot { position:absolute; top:4px; right:5px; width:8px; height:8px; border-radius:50%; background:var(--err); border:2px solid var(--card); }
   .ubtn { border:0; padding:3px; border-radius:50%; margin-left:4px; }
-  .uav { display:inline-grid; place-items:center; width:30px; height:30px; border-radius:50%; color:#fff; font-size:12px; font-weight:700; letter-spacing:.02em; user-select:none; }
+  .uav { position:relative; display:inline-grid; place-items:center; width:30px; height:30px; border-radius:50%; color:#fff; font-size:12px; font-weight:700; letter-spacing:.02em; user-select:none; }
   .uav.big { width:38px; height:38px; font-size:14px; flex:none; }
   .hmenu { position:absolute; top:calc(100% + 4px); left:12px; z-index:40; min-width:220px; background:var(--card); border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px #0003; padding:6px; display:flex; flex-direction:column; }
   .hmenu.right { left:auto; right:12px; }
@@ -126,7 +126,15 @@
   .ci .ub { grid-column:3; justify-self:end; }
   .av { width:38px; height:38px; border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:600; font-size:14px; position:relative; flex:none; }
   .av.sm { width:28px; height:28px; font-size:12px; }
-  .av .dot { position:absolute; right:-1px; bottom:-1px; width:11px; height:11px; border-radius:50%; background:var(--ok); border:2px solid var(--card); }
+  .av .dot, .uav .dot { position:absolute; right:-1px; bottom:-1px; width:11px; height:11px; border-radius:50%; background:var(--ok); border:2px solid var(--card); box-sizing:border-box; }
+  .dot.busy, .sdot.busy { background:var(--err); }
+  .dot.away, .sdot.away { background:#e0a100; }
+  .dot.offline, .sdot.offline { background:var(--card); border:2px solid var(--muted); }
+  .uav .dot.offline { border-color:var(--muted); box-shadow:0 0 0 2px var(--card); }
+  .pres.online { color:var(--ok); } .pres.busy { color:var(--err); } .pres.away { color:#e0a100; } .pres.offline { color:var(--muted); }
+  .status-pick { display:flex; flex-direction:column; padding-bottom:4px; margin-bottom:4px; border-bottom:1px solid var(--line); }
+  .status-pick button.on { background:color-mix(in srgb, var(--accent) 15%, transparent); font-weight:600; }
+  .sdot { width:10px; height:10px; border-radius:50%; background:var(--ok); flex:none; box-sizing:border-box; }
   .req { font-size:13px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
   .req b { flex:1; }
   .msgr-main { display:flex; flex-direction:column; min-height:0; min-width:0; border:0; border-radius:0; padding:0; background:none; box-shadow:none; }
@@ -298,6 +306,12 @@
   .hint { font-size:13px; padding:10px 14px; border-radius:8px; margin-top:10px; background:color-mix(in srgb, var(--err) 10%, transparent); border:1px solid color-mix(in srgb, var(--err) 35%, transparent); }
   .hint ul { margin:6px 0; padding-left:20px; } .hint li { margin:3px 0; }
   .hint pre { margin:4px 0; padding:6px 8px; border-radius:6px; background:#0d1014; color:#e6e8ee; overflow-x:auto; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+  input.floff { width:96px; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:13px; }
+  .flprog { display:flex; gap:10px; align-items:center; margin-top:12px; }
+  .flprog .meter { flex:1; height:8px; border-radius:4px; background:var(--line); overflow:hidden; }
+  .flprog .meter > div { height:100%; width:0; background:var(--accent); }
+  .flok { font-size:13px; padding:10px 14px; border-radius:8px; margin-top:10px; background:color-mix(in srgb, var(--ok) 14%, transparent); }
+  .fllog { max-height:260px; overflow:auto; margin:10px 0 0; padding:8px 10px; border-radius:8px; background:#0d1014; color:#e6e8ee; font-size:12px; white-space:pre-wrap; word-break:break-all; }
   .toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   .toolbar .grow { flex:1; }
   dialog { border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--fg); padding:20px; width:min(460px, 94vw); }
@@ -315,6 +329,7 @@
     <a href="#/me" data-view="files">My files</a>
     <a href="#/shared" data-view="shared">Shared with me <span id="sharedCount" class="tag hidden"></span></a>
     <a href="#/serial" data-view="serial"><span id="serialLive" class="live hidden"></span>Serial <span id="liveCount" class="tag hidden"></span></a>
+    <a href="#/flash" data-view="flash">ESP32</a>
   </nav>
   <button id="chatBtn" title="Open the messenger (it stays open while you use the other tabs)">💬<span class="lbl"> Messenger</span> <span id="chatCount" class="tag bad hidden"></span></button>
   <button type="button" id="userBtn" class="ubtn" title="Account" aria-haspopup="menu" aria-expanded="false"><span class="uav" id="userAv"></span></button>
@@ -324,6 +339,7 @@
       <a href="#/me" data-view="files">📁 My files</a>
       <a href="#/shared" data-view="shared">🤝 Shared with me</a>
       <a href="#/serial" data-view="serial">🔌 Serial</a>
+      <a href="#/flash" data-view="flash">⚡ ESP32 flasher</a>
     </div>
     <div class="hm-admin hidden">
       <div class="hm-sep">Admin</div>
@@ -333,7 +349,13 @@
     </div>
   </div>
   <div id="userMenu" class="hmenu right hidden" role="menu">
-    <div class="hm-head"><span class="uav big" id="userAv2"></span><div><b id="who"></b><div class="who" id="whoRole" style="font-size:12px"></div></div></div>
+    <div class="hm-head"><span class="uav big" id="userAv2"></span><div><b id="who"></b><div class="who" id="whoRole" style="font-size:12px"></div><div class="who" id="whoStatus" style="font-size:12px"></div></div></div>
+    <div id="statusPick" class="status-pick" role="group" aria-label="Your status">
+      <button type="button" data-status="online"><span class="sdot online"></span>Online</button>
+      <button type="button" data-status="busy" title="No message sounds, pop-ups or notifications; calls still ring"><span class="sdot busy"></span>Busy</button>
+      <button type="button" data-status="away"><span class="sdot away"></span>Away</button>
+      <button type="button" data-status="offline" title="Friends see you as offline and can't ring you; you can still use everything"><span class="sdot offline"></span>Appear offline</button>
+    </div>
     <button type="button" id="pwBtn">🔑 Change password</button>
     <form method="post" action="/logout" style="margin:0"><button>🚪 Log out</button></form>
     <div class="who" style="font-size:11px;padding:6px 12px 2px;text-align:right">{{APP_NAME}} v{{VERSION}}</div>
@@ -439,6 +461,39 @@
       </div>
     </section>
   </div>
+
+  <!-- ============ ESP32 flasher (flash.js) ============ -->
+  <section id="view-flash" class="hidden">
+    <h2>Flash an ESP32</h2>
+    <p class="who" style="margin-top:-6px">Writes firmware to a board plugged into <b>this</b> computer, straight from the browser (ESP32 family and ESP8266).</p>
+    <div id="flNoSerial" class="warn hidden">This browser can't use serial ports (needs Chrome or Edge, over HTTPS or localhost).</div>
+    <div class="toolbar" id="flPortRow">
+      <button id="flChoose">Choose port…</button>
+      <span class="who" id="flPortName"></span>
+      <span class="grow"></span>
+      <label class="chk">Speed <select id="flBaud"><option>115200</option><option>230400</option><option selected>460800</option><option>921600</option></select></label>
+    </div>
+    <div id="flZone" style="margin-top:14px">
+      <table>
+        <thead><tr><th>Firmware file</th><th style="text-align:right">Size</th><th>Offset</th><th></th></tr></thead>
+        <tbody id="flParts"></tbody>
+      </table>
+      <div class="toolbar" style="margin-top:8px">
+        <button id="flAddLocal">Add from this computer…</button><input type="file" id="flFile" accept=".bin" multiple hidden>
+        <button id="flAddServer">Add from DebugShare…</button>
+      </div>
+      <p class="who" style="margin:8px 0 0">A single <i>merged</i> / <i>factory</i> image goes at 0x0. Otherwise add the bootloader, partition table and app; offsets are filled in from the file names (<i>auto</i> = the chip's bootloader address). Check them against your build output.</p>
+    </div>
+    <div class="toolbar" style="margin-top:14px" id="flRunRow">
+      <button class="primary" id="flGo">⚡ Flash</button>
+      <label class="chk" title="Also wipes saved settings (NVS) and file systems"><input type="checkbox" id="flErase"> erase everything first</label>
+      <span class="grow"></span>
+      <button id="flEraseOnly" class="danger">Erase flash</button>
+    </div>
+    <div id="flProgress" class="flprog hidden"><div class="meter"><div id="flBar"></div></div><span class="who" id="flPct"></span></div>
+    <div id="flResult" class="hidden"></div>
+    <pre id="flLog" class="fllog hidden"></pre>
+  </section>
 
   <!-- ============ users (admin) ============ -->
   <section id="view-users" class="hidden">
@@ -660,6 +715,13 @@
   </div>
 </dialog>
 
+<dialog id="flDlg" style="width:min(520px, 94vw)">
+  <h2 style="margin:0 0 4px">Add firmware from DebugShare</h2>
+  <div class="toolbar"><button id="flDlgUp" class="hidden">← Up</button><span class="who" id="flDlgPath"></span></div>
+  <div style="max-height:50vh;overflow-y:auto;margin-top:8px"><table><tbody id="flDlgList"></tbody></table></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="flDlgClose">Done</button></div>
+</dialog>
+
 <div id="toast"></div>
 <button id="termRestore" class="hidden" title="Restore (Esc)">⤡ Restore</button>
 
@@ -687,14 +749,14 @@ async function api(method, url, body) {
 }
 
 // ================= routing =================
-// #/me/<dir>   #/s/<shareId>/<dir>   #/shared   #/serial   #/users
+// #/me/<dir>   #/s/<shareId>/<dir>   #/shared   #/serial   #/flash   #/users
 let cur = { view: 'files', root: 'me', dir: '', write: true };
 function parseHash() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   const v = parts[0] || 'me';
   if (v === 'me') return { view: 'files', root: 'me', dir: parts.slice(1).join('/') };
   if (v === 's' && parts[1]) return { view: 'files', root: parts[1], dir: parts.slice(2).join('/') };
-  if (['shared', 'serial', 'users', 'settings', 'status'].includes(v)) return { view: v };
+  if (['shared', 'serial', 'flash', 'users', 'settings', 'status'].includes(v)) return { view: v };
   return { view: 'files', root: 'me', dir: '' };
 }
 function hrefFor(root, dir) { return '#/' + (root === 'me' ? 'me' : 's/' + encodeURIComponent(root)) + (dir ? '/' + encPath(dir) : ''); }
@@ -707,7 +769,7 @@ function showView() {
   cur.view = r.view;
   document.body.dataset.view = r.view;
   if (r.view !== 'serial') restoreTerm();
-  for (const v of ['files', 'shared', 'serial', 'users', 'settings', 'status']) $('#view-' + v).classList.toggle('hidden', v !== r.view);
+  for (const v of ['files', 'shared', 'serial', 'flash', 'users', 'settings', 'status']) $('#view-' + v).classList.toggle('hidden', v !== r.view);
   const tab = r.view === 'files' && r.root !== 'me' ? 'shared' : r.view;
   document.querySelectorAll('header nav a, #mainMenu a').forEach(a => a.classList.toggle('on', a.dataset.view === tab));
   $('#menuBtn').classList.toggle('on', ['users', 'settings', 'status'].includes(tab));
@@ -715,6 +777,7 @@ function showView() {
   if (r.view === 'shared') loadShared();
   if (r.view === 'serial') { loadStreams(); setTimeout(fitAll, 0); }
   if (r.view === 'users') loadUsers();
+  if (r.view === 'flash') window.flashUi?.();
   if (r.view === 'status') loadStatus();
   if (r.view === 'settings') loadSettings();
 }
@@ -1178,6 +1241,7 @@ function serialUi() {
     : `<span class="live ${isOpen ? '' : 'off'}"></span>${isOpen ? 'open' : 'closed'}`;
   $('#serialLive').classList.toggle('hidden', !isOpen);
   myTerm.setInput(isOpen);
+  window.flashUi?.(); // the ESP32 tab shows (and can use) this port
   if (chosen) setTimeout(() => myTerm.fit(), 0);
 }
 
@@ -1254,7 +1318,7 @@ function showOpenHint(e) {
 }
 
 async function openPort(quiet = false) {
-  if (!port || isOpen || waitingFor) return false;
+  if (!port || isOpen || waitingFor || port === window.flashingPort) return false;
   const baud = +$('#serBaud').value;
   try { await port.open({ baudRate: baud }); }
   catch (e) {
@@ -1285,6 +1349,7 @@ async function setBaud(b) {
   if (isOpen) { await closePort(`switching to ${b} baud`); await openPort(); } else sendStatus();
 }
 async function detachPort() {
+  if (port && port === window.flashingPort) return toast('Wait for the flashing to finish');
   waitingFor = null;
   localStorage.removeItem('serialPort'); // detached on purpose: don't re-attach on reload
   await closePort();
@@ -1334,7 +1399,7 @@ $('#serAuto').addEventListener('change', () => {
   if (!$('#serAuto').checked && waitingFor) { waitingFor = null; myTerm.note('stopped waiting for the device'); serialUi(); sendStatus(); }
 });
 function deviceGone() {
-  if (!port || waitingFor || !$('#serAuto').checked) return;
+  if (!port || waitingFor || port === window.flashingPort || !$('#serAuto').checked) return;
   const info = usbInfo(port);
   if (info.usbVendorId == null) return; // not USB: can't recognise it when it comes back
   waitingFor = info;
@@ -1669,6 +1734,7 @@ $('#klipyTest').addEventListener('click', async () => {
   autoAttach();
 })();
 </script>
+<script src="/static/flash.js?v={{V}}"></script>
 <script src="/static/messenger.js?v={{V}}"></script>
 </body>
 </html>

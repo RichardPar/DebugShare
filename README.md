@@ -229,7 +229,7 @@ overrides them.
 | Var | Default | |
 |---|---|---|
 | `DEBUGSHARE_BIND` | `0.0.0.0:8090` | listen address |
-| `DEBUGSHARE_DATA` | `./data` | holds `home/<user>/`, `users.json`, `shares.json`, `invites.json`, `friends.json`, `groups.json`, `chat/`, `gifs/` + `gifs.json`, `settings.json`, `tmp/` |
+| `DEBUGSHARE_DATA` | `./data` | holds `home/<user>/`, `users.json`, `shares.json`, `invites.json`, `friends.json`, `groups.json`, `presence.json`, `chat/`, `gifs/` + `gifs.json`, `settings.json`, `tmp/` |
 | `DEBUGSHARE_ADMIN_PASSWORD` | random | first-run admin password only |
 | `DEBUGSHARE_QUOTA` | `10G` | default storage per user (`500M`, `10G`, `1T`, `unlimited`); admins can override it per user |
 | `DEBUGSHARE_GIF_LIBRARY` | `2G` | total size of the shared GIF library |
@@ -353,6 +353,16 @@ Inside the messenger:
   **Accept** or **Decline**. If you both ask each other, you're friends straight
   away. Only friends can message or call each other. *⋯ → Remove friend* undoes
   it; the history is kept.
+- **Your status:** pick *Online*, *Busy*, *Away* or *Appear offline* in your
+  account menu (the round icon with your initials). Friends see a green, red or
+  amber dot on your picture, and the word under your name in a chat. Your choice
+  is kept until you change it, even across logins and server restarts; when you
+  have no page open, friends see you as offline whatever you picked.
+  - **Busy:** messages, nudges and winks arrive silently, with no sound, pop-up
+    or desktop notification. Calls still ring.
+  - **Away:** just shows you're not at your desk.
+  - **Appear offline:** friends see you as offline and can't ring you. You can
+    still use everything, and they can still see *Seen* on messages you read.
 - **Chats:** chats are 1:n. **New group** makes a group with any of your
   friends (up to 32 people), and every friend also has a direct chat with you. In a group, *⋯* lets you rename it, add your
   own friends, see members, or leave. The person who created the group can
@@ -519,6 +529,22 @@ Uploads go in 32 MB chunks, so they pass Cloudflare's 100 MB request cap. Each
 chunk retries on network errors, and the upload resumes from the last chunk the
 server confirmed. Each upload has a ✕ cancel button. Reloading or closing the tab
 abandons an upload (partial data is cleaned up after 2 h).
+
+### ESP32 flasher
+
+**ESP32** tab: flash a board plugged into *your own* computer (ESP32 family and
+ESP8266). Same browser requirements as the serial terminal.
+
+1. **Choose port…** (or use the one already attached on the Serial tab).
+2. Add the firmware: `.bin` files from your computer, or from DebugShare (your
+   own files and ones shared with you). Offsets are filled in from the file
+   names; a merged/factory image goes at `0x0`.
+3. **Flash**. Each file is verified after writing and the board is reset.
+
+Images built for a different chip, overlapping offsets and files too big for the
+board are refused before anything is written. If the port is attached on the
+Serial tab it is borrowed and reopened afterwards, so people watching it see the
+new firmware boot. Only the person with the board can flash it; viewers can't.
 
 ### Serial terminal
 
@@ -738,7 +764,7 @@ All endpoints need the `debugshare_session` cookie from `POST /login`
 | GET/PUT/DELETE | `/api/gifs/{id}` `{tags}` | GIF file / re-tag / delete (owner or admin) |
 | GET | `/api/chat/{conv}/file/{id}` | a chat attachment (members only; byte ranges; `?download=1`) |
 | GET | `/api/ice` | STUN/TURN servers for direct call links |
-| WS | `/ws/messenger` | chat, presence, ringing, call control |
+| WS | `/ws/messenger` | chat, presence, ringing, call control; send `{"t":"status","status":"online"\|"busy"\|"away"\|"offline"}` to set your status |
 | WS | `/ws/call/{id}?peer=` | call media relay |
 | POST | `/logout` | end your session |
 | GET | `/api/me` | `{username, admin, storage: {used, limit}}` |
@@ -766,6 +792,6 @@ Example:
     src/uploads.rs   chunked/resumable uploads
     src/serial.rs    serial port relay (WebSockets), per-user port sharing
     docs/screenshots/  the README's screenshots
-    static/          index.html, messenger.js, login.html, signup.html, vendor/ (xterm.js 6, fit addon — MIT)
+    static/          index.html, messenger.js, flash.js, login.html, signup.html, vendor/ (xterm.js 6, fit addon — MIT; esptool-js 0.7.1 — Apache-2.0)
     debugshare.service, cloudflared-debugshare.service   systemd units
     packaging/       build-release.sh (.deb + .tar.gz), install.sh, uninstall.sh, deb scripts, settings template

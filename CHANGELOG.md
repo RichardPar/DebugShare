@@ -1,5 +1,21 @@
 # DebugShare – release notes
 
+## Unreleased
+
+- **ESP32 flasher:** a new *ESP32* tab flashes a board plugged into your
+  computer, using firmware from your computer or from DebugShare files. It
+  verifies what it writes, refuses images built for another chip, and borrows
+  and returns the Serial tab's port.
+- **Status:** choose *Online*, *Busy*, *Away* or *Appear offline* from your
+  account menu. Friends see a coloured dot on your picture. *Busy* silences
+  message sounds and notifications; *Appear offline* hides you and stops calls
+  ringing you. The choice is kept in `presence.json`.
+- **Calls via the server:** fixed video flashing for the first seconds (or
+  never appearing) when a call went through the server. A viewer that missed
+  the video settings now gets them again, keyframes are no longer requested
+  every second, and a slow uplink drops a few frames instead of building up
+  seconds of delay.
+
 ## 0.1.0 — Version number
 
 - The version (from `Cargo.toml`) is in the account menu, on the admin Status

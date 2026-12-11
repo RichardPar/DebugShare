@@ -21,7 +21,7 @@
 //!     {"t":"join","id"}  {"t":"decline","id"}  {"t":"leave","id"}
 //!   server -> client
 //!     {"t":"chat","msg"} {"t":"typing","conv","from"} {"t":"read","conv","by","id"}
-//!     {"t":"presence","user","online"} {"t":"friends"} {"t":"convs"}
+//!     {"t":"presence","user","online","status"} {"t":"my_status","status"} {"t":"friends"} {"t":"convs"}
 //!     {"t":"ring","id","conv","from","title","video"} {"t":"unring","id"}
 //!     {"t":"joined","id","conv","video","me":<peer>,"peers":[{peer,user}]}
 //!     {"t":"peer_joined","id","peer","user"} {"t":"peer_left","id","peer"}
@@ -173,8 +173,34 @@ struct Call {
     relayed: u64,
 }
 
+/// What someone chose to show others. Friends see it while they're connected, and
+/// "offline" otherwise. `Offline` here means "appear offline".
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    #[default]
+    Online,
+    Busy,
+    Away,
+    Offline,
+}
+
+impl Status {
+    fn as_str(self) -> &'static str {
+        match self {
+            Status::Online => "online",
+            Status::Busy => "busy",
+            Status::Away => "away",
+            Status::Offline => "offline",
+        }
+    }
+}
+
 pub struct Hub {
     friends_path: PathBuf,
+    status_path: PathBuf,
+    /// user -> chosen status (absent = online); kept across restarts
+    statuses: Mutex<HashMap<String, Status>>,
     groups_path: PathBuf,
     chat_dir: PathBuf,
     reads_path: PathBuf,
@@ -251,6 +277,11 @@ impl Hub {
         let friends_path = data_dir.join("friends.json");
         let groups_path = data_dir.join("groups.json");
         let reads_path = chat_dir.join("reads.json");
+        let status_path = data_dir.join("presence.json");
+        let statuses: HashMap<String, Status> = std::fs::read(&status_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         let friends: Vec<Friendship> = match std::fs::read(&friends_path) {
             Ok(b) => serde_json::from_slice(&b).expect("friends.json is corrupt"),
             Err(_) => Vec::new(),
@@ -308,6 +339,8 @@ impl Hub {
 
         Hub {
             friends_path,
+            status_path,
+            statuses: Mutex::new(statuses),
             groups_path,
             chat_dir,
             reads_path,
@@ -404,8 +437,46 @@ impl Hub {
             .unwrap_or_default()
     }
 
-    fn online(&self, user: &str) -> bool {
+    /// Has a page open (whatever status they show).
+    fn connected(&self, user: &str) -> bool {
         self.conns.lock().unwrap().values().any(|c| c.user == user)
+    }
+
+    fn chosen_status(&self, user: &str) -> Status {
+        self.statuses.lock().unwrap().get(user).copied().unwrap_or_default()
+    }
+
+    /// What others see: the chosen status while connected, otherwise offline.
+    fn presence(&self, user: &str) -> Status {
+        if self.connected(user) { self.chosen_status(user) } else { Status::Offline }
+    }
+
+    /// Shown as online (or busy/away) to others, so they can be messaged live and rung.
+    fn online(&self, user: &str) -> bool {
+        self.presence(user) != Status::Offline
+    }
+
+    fn presence_json(&self, user: &str) -> serde_json::Value {
+        let p = self.presence(user);
+        serde_json::json!({ "t": "presence", "user": user, "online": p != Status::Offline, "status": p.as_str() })
+    }
+
+    async fn set_status(&self, user: &str, status: Status) {
+        let before = self.presence(user);
+        let snapshot = {
+            let mut m = self.statuses.lock().unwrap();
+            if status == Status::Online { m.remove(user); } else { m.insert(user.to_string(), status); }
+            m.clone()
+        };
+        if let Err(e) = save_json(&self.status_path, &snapshot).await {
+            eprintln!("cannot save presence.json: {e}");
+        }
+        // every open page of mine shows the new choice
+        self.send_user(user, &serde_json::json!({ "t": "my_status", "status": status.as_str() }));
+        if self.presence(user) != before {
+            let friends = self.friends_of(user).await;
+            self.send_users(&friends, &self.presence_json(user));
+        }
     }
 
     fn send_user(&self, user: &str, v: &serde_json::Value) {
@@ -666,7 +737,8 @@ pub async fn list_friends(u: CurrentUser, State(st): St) -> Json<serde_json::Val
         } else {
             continue;
         };
-        let item = serde_json::json!({ "user": other, "time": f.created, "online": f.accepted && hub.online(other) });
+        let item = serde_json::json!({ "user": other, "time": f.created, "online": f.accepted && hub.online(other),
+                                     "status": if f.accepted { hub.presence(other).as_str() } else { "offline" } });
         if f.accepted {
             friends.push(item)
         } else if &f.to == me {
@@ -806,7 +878,7 @@ pub async fn list_convs(u: CurrentUser, State(st): St) -> Json<Vec<serde_json::V
             let last = hub.last.lock().unwrap().get(&id).cloned();
             let unread = hub.unread.lock().unwrap().get(&(me.clone(), id.clone())).copied().unwrap_or(0);
             let call = hub.call_in(&id).map(|(_, v)| v);
-            let members: Vec<_> = members.iter().map(|m| serde_json::json!({ "user": m, "online": hub.online(m) })).collect();
+            let members: Vec<_> = members.iter().map(|m| serde_json::json!({ "user": m, "online": hub.online(m), "status": hub.presence(m).as_str() })).collect();
             serde_json::json!({ "id": id, "title": title, "dm": dm, "members": members, "created_by": created_by,
                                 "last": last, "unread": unread, "call": call })
         })
@@ -1130,6 +1202,8 @@ enum In {
     Join { id: String },
     Decline { id: String },
     Leave { id: String },
+    /// choose what others see: online, busy, away or offline ("appear offline")
+    Status { status: Status },
 }
 
 async fn run_socket(st: Arc<AppState>, me: String, c: status::ClientIp, mut sock: WebSocket) {
@@ -1150,12 +1224,10 @@ async fn run_socket(st: Arc<AppState>, me: String, c: status::ClientIp, mut sock
         );
         first
     };
-    if first {
+    hub.send_conn(conn_id, &serde_json::json!({ "t": "my_status", "status": hub.chosen_status(&me).as_str() }));
+    if first && hub.online(&me) {
         let friends = hub.friends_of(&me).await;
-        hub.send_users(
-            &friends,
-            &serde_json::json!({ "t": "presence", "user": me, "online": true }),
-        );
+        hub.send_users(&friends, &hub.presence_json(&me));
     }
     // A call may already be ringing for us.
     let ringing: Vec<(String, String, String, bool)> = hub
@@ -1211,12 +1283,9 @@ async fn run_socket(st: Arc<AppState>, me: String, c: status::ClientIp, mut sock
         conns.remove(&conn_id);
         !conns.values().any(|x| x.user == me)
     };
-    if last {
+    if last && hub.chosen_status(&me) != Status::Offline {
         let friends = hub.friends_of(&me).await;
-        hub.send_users(
-            &friends,
-            &serde_json::json!({ "t": "presence", "user": me, "online": false }),
-        );
+        hub.send_users(&friends, &hub.presence_json(&me));
     }
 }
 
@@ -1421,6 +1490,7 @@ async fn handle(st: &Arc<AppState>, me: &str, conn_id: u64, m: In) {
             }
         }
         In::Leave { id } => leave_call(st, &id, conn_id).await,
+        In::Status { status } => hub.set_status(me, status).await,
     }
 }
 

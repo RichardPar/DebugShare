@@ -54,6 +54,8 @@ const XTERM_JS: &str = include_str!("../static/vendor/xterm.js");
 const XTERM_CSS: &str = include_str!("../static/vendor/xterm.css");
 const XTERM_FIT_JS: &str = include_str!("../static/vendor/addon-fit.js");
 const MESSENGER_JS: &str = include_str!("../static/messenger.js");
+const FLASH_JS: &str = include_str!("../static/flash.js");
+const ESPTOOL_JS: &str = include_str!("../static/vendor/esptool.js");
 const LOGO_SVG: &str = include_str!("../static/logo.svg");
 
 // ---------- state ----------
@@ -386,7 +388,7 @@ fn asset_version() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| {
         let mut h: u64 = 0xcbf29ce484222325; // FNV-1a
-        for part in [XTERM_JS, XTERM_CSS, XTERM_FIT_JS, MESSENGER_JS, LOGO_SVG] {
+        for part in [XTERM_JS, XTERM_CSS, XTERM_FIT_JS, MESSENGER_JS, FLASH_JS, ESPTOOL_JS, LOGO_SVG] {
             for b in part.bytes() {
                 h = (h ^ b as u64).wrapping_mul(0x100000001b3);
             }
@@ -844,6 +846,14 @@ async fn main() {
         .route(
             "/static/addon-fit.js",
             get(|| async { asset("text/javascript", XTERM_FIT_JS) }),
+        )
+        .route(
+            "/static/flash.js",
+            get(|| async { asset("text/javascript", FLASH_JS) }),
+        )
+        .route(
+            "/static/esptool.js",
+            get(|| async { asset("text/javascript", ESPTOOL_JS) }),
         )
         .route("/api/files", get(files::list).delete(files::delete))
         .route("/api/folders", post(files::mkdir))

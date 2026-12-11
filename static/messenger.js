@@ -16,6 +16,10 @@
   const CAM = { maxW: 640, maxH: 360, fps: 15, bitrate: 450_000 };
   const SCREEN = { maxW: 1280, maxH: 720, fps: 8, bitrate: 1_200_000 };
   const DIRECT_TIMEOUT = 10_000;
+  // Drop video (never audio) once this much is waiting to go out. Kept small so a slow uplink
+  // costs a few dropped frames instead of building up seconds of delay.
+  const VIDEO_BACKLOG = 256 * 1024;
+  const KEY_GAP = 1000; // at most one requested keyframe per second (they're big and lower quality)
 
   const el = id => document.getElementById(id);
   const M = { ws: null, retry: 0, friends: { friends: [], incoming: [], outgoing: [] }, convs: [], open: '',
@@ -33,7 +37,12 @@
   // ---------- helpers ----------
   const colour = name => { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 55% 45%)`; };
   const initials = name => (name.match(/[A-Za-z0-9]/g) || ['?']).slice(0, 2).join('').toUpperCase();
-  const avatar = (name, online, cls = '') => `<span class="av ${cls}" style="background:${colour(name)}">${esc(initials(name))}${online ? '<span class="dot"></span>' : ''}</span>`;
+  // Presence: what someone chose to show (online, busy, away) while connected, otherwise offline.
+  const STATUS = { online: 'Online', busy: 'Busy', away: 'Away', offline: 'Offline' };
+  const stOf = x => (x && STATUS[x.status] ? x.status : x?.online ? 'online' : 'offline');
+  const dot = st => (st && st !== 'offline' ? `<span class="dot ${st}" title="${STATUS[st]}"></span>` : '');
+  const avatar = (name, st, cls = '') => `<span class="av ${cls}" style="background:${colour(name)}">${esc(initials(name))}${dot(st === true ? 'online' : st)}</span>`;
+  const quiet = () => M.status === 'busy'; // busy: no message sounds, pop-ups or notifications
   const conv = id => M.convs.find(c => c.id === id);
   const otherOf = c => c.members.find(m => m.user !== me.username) || { user: '?' };
   const linkify = t => esc(t).replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
@@ -86,6 +95,22 @@
     try { const n = new Notification(title, { body, tag }); n.onclick = () => { window.focus(); n.close(); }; } catch {}
   }
 
+  // ---------- my status ----------
+  function renderMyStatus() {
+    const st = M.status || 'online';
+    for (const id of ['userAv', 'userAv2']) {
+      const av = el(id); if (!av) continue;
+      av.querySelector('.dot')?.remove();
+      av.insertAdjacentHTML('beforeend', st === 'offline' ? '<span class="dot offline"></span>' : dot(st));
+    }
+    for (const b of document.querySelectorAll('#statusPick [data-status]')) b.classList.toggle('on', b.dataset.status === st);
+    const lbl = el('whoStatus'); if (lbl) lbl.textContent = st === 'offline' ? 'Appearing offline' : STATUS[st];
+  }
+  el('statusPick')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-status]'); if (!b) return;
+    if (!send({ t: 'status', status: b.dataset.status })) toast('Not connected – try again in a moment');
+  });
+
   // ---------- connection ----------
   function connect() {
     const ws = M.ws = new WebSocket(`${wsBase}/ws/messenger`);
@@ -120,10 +145,12 @@
       }
       case 'read': { (M.readBy[m.conv] ||= {})[m.by] = m.id; if (m.conv === M.open) renderMsgs(false); return; }
       case 'presence': {
-        for (const c of M.convs) for (const x of c.members) if (x.user === m.user) x.online = m.online;
-        for (const f of M.friends.friends) if (f.user === m.user) f.online = m.online;
+        const st = m.status || (m.online ? 'online' : 'offline');
+        for (const c of M.convs) for (const x of c.members) if (x.user === m.user) { x.online = m.online; x.status = st; }
+        for (const f of M.friends.friends) if (f.user === m.user) { f.online = m.online; f.status = st; }
         renderSide(); if (visible()) renderHead(); return;
       }
+      case 'my_status': M.status = m.status; renderMyStatus(); return;
       case 'friends': return loadAll();
       case 'convs': return loadConvs();
       case 'call_state': { const c = conv(m.conv); if (c) { c.call = m.call; renderSide(); if (m.conv === M.open) renderHead(); } return; }
@@ -152,7 +179,7 @@
       if (watching) markRead(msg.conv);
       else {
         c.unread = (c.unread || 0) + 1;
-        if (!msg.call && !msg.fx) { tone('blip'); notify(c.dm ? msg.from : `${msg.from} in ${c.title}`, (msg.file || msg.gif || msg.klipy ? preview({ ...msg, from: '' }) : msg.text).slice(0, 140), 'msg-' + msg.conv); }
+        if (!msg.call && !msg.fx && !quiet()) { tone('blip'); notify(c.dm ? msg.from : `${msg.from} in ${c.title}`, (msg.file || msg.gif || msg.klipy ? preview({ ...msg, from: '' }) : msg.text).slice(0, 140), 'msg-' + msg.conv); }
       }
     }
     M.convs.sort((a, b) => (b.last?.id || 0) - (a.last?.id || 0));
@@ -186,13 +213,13 @@
       f.outgoing.map(r => `<div class="req">${avatar(r.user, false, 'sm')}<b>${esc(r.user)}</b><span class="who">request sent</span>
         <button data-rm="${esc(r.user)}">Cancel</button></div>`).join('');
     el('convList').innerHTML = M.convs.length ? M.convs.map(c => {
-      const online = c.dm ? otherOf(c).online : false;
+      const st = c.dm ? stOf(otherOf(c)) : 'offline', online = st !== 'offline';
       const n = c.members.filter(x => x.online && x.user !== me.username).length;
       return `<div class="ci ${c.id === M.open ? 'on' : ''}" data-conv="${esc(c.id)}">
-        ${c.dm ? avatar(c.title, online) : `<span class="av" style="background:${colour(c.id)}">👥</span>`}
+        ${c.dm ? avatar(c.title, st) : `<span class="av" style="background:${colour(c.id)}">👥</span>`}
         <span class="nm">${c.call ? '🔴 ' : ''}${esc(c.title)}</span>
         <span class="tm">${c.last ? shortTime(c.last.time) : ''}</span>
-        <span class="pv">${c.last ? esc(preview(c.last)) : c.dm ? (online ? 'online' : 'say hello 👋') : `${c.members.length} people${n ? ` · ${n} online` : ''}`}</span>
+        <span class="pv">${c.last ? esc(preview(c.last)) : c.dm ? (online ? STATUS[st].toLowerCase() : 'say hello 👋') : `${c.members.length} people${n ? ` · ${n} online` : ''}`}</span>
         <span class="ub">${c.unread ? `<span class="tag bad">${c.unread}</span>` : ''}</span>
       </div>`;
     }).join('') : '<div class="empty">No chats yet</div>';
@@ -252,10 +279,10 @@
   }
   function renderHead() {
     const c = conv(M.open); if (!c) return;
-    el('convAv').innerHTML = c.dm ? avatar(c.title, otherOf(c).online) : `<span class="av" style="background:${colour(c.id)}">👥</span>`;
+    el('convAv').innerHTML = c.dm ? avatar(c.title, stOf(otherOf(c))) : `<span class="av" style="background:${colour(c.id)}">👥</span>`;
     el('convTitle').textContent = c.title;
-    el('convSub').innerHTML = c.dm ? (otherOf(c).online ? 'online' : 'offline')
-      : c.members.map(x => `${x.online ? '●' : '○'} ${esc(x.user)}`).join('&nbsp; ');
+    el('convSub').innerHTML = c.dm ? STATUS[stOf(otherOf(c))].toLowerCase()
+      : c.members.map(x => `<span class="pres ${stOf(x)}" title="${STATUS[stOf(x)]}">${stOf(x) === 'offline' ? '○' : '●'}</span> ${esc(x.user)}`).join('&nbsp; ');
     const why = callSupport();
     for (const b of ['callAudioBtn', 'callVideoBtn']) { el(b).disabled = !!why || !!C; el(b).title = why || (C ? 'You are already in a call' : el(b).dataset.t || ''); }
     el('convBack').classList.toggle('hidden', el('msgr').clientWidth > 620);
@@ -447,7 +474,7 @@
     el('groupName').value = '';
     el('groupSave').textContent = c ? 'Add' : 'Create';
     el('groupPickHint').textContent = choices.length ? 'Pick friends:' : 'All your friends are already here – add more friends first.';
-    el('groupPick').innerHTML = choices.map(f => `<label><input type="checkbox" value="${esc(f.user)}">${avatar(f.user, f.online, 'sm')} ${esc(f.user)}</label>`).join('');
+    el('groupPick').innerHTML = choices.map(f => `<label><input type="checkbox" value="${esc(f.user)}">${avatar(f.user, stOf(f), 'sm')} ${esc(f.user)}</label>`).join('');
     el('groupDlg').showModal();
   }
   el('newGroupBtn').addEventListener('click', () => openGroupDlg({ create: true }));
@@ -476,7 +503,7 @@
       const owner = c.created_by === me.username;
       el('convDlgBody').innerHTML = `<div class="row" style="flex-wrap:nowrap"><input type="text" id="renameInput" value="${esc(c.title)}" maxlength="60" style="flex:1"><button id="renameBtn">Rename</button></div>
         <div class="who" style="margin:12px 0 4px">${c.members.length} people${c.created_by ? ` · created by ${esc(c.created_by)}` : ''}</div>
-        <div class="pick">${c.members.map(x => `<div class="row">${avatar(x.user, x.online, 'sm')} <span style="flex:1">${esc(x.user)}${x.user === me.username ? ' (you)' : ''}</span>
+        <div class="pick">${c.members.map(x => `<div class="row">${avatar(x.user, stOf(x), 'sm')} <span style="flex:1">${esc(x.user)}${x.user === me.username ? ' (you)' : ''}</span>
           ${owner && x.user !== me.username ? `<button class="danger" data-kick="${esc(x.user)}">Remove</button>` : ''}</div>`).join('')}</div>
         <div class="row"><button id="addPeopleBtn">Add people…</button><span style="flex:1"></span><button class="danger" id="leaveBtn">Leave group</button></div>`;
       el('renameBtn').onclick = async () => { try { await api('PUT', '/api/convs/' + encodeURIComponent(c.id), { name: el('renameInput').value }); el('convDlg').close(); } catch (err) { toast(err.message); } };
@@ -628,7 +655,7 @@
         const old = this.ws; this.ws = ws; this.rotating = false;
         if (old && old !== ws) setTimeout(() => old.close(), 3000); // let in-flight frames arrive
         if (!old && C) {
-          this.text({ t: 'hello' }); sendState(); C.forceKey = true;
+          this.text({ t: 'hello' }); sendState(); if (C.vcfg) this.text(C.vcfg); C.forceKey = true;
           for (const p of C.peers.values()) if (C.me > p.id && !p.pc) rtcStart(p, true); // try a direct link
         }
       };
@@ -648,7 +675,7 @@
     get backlog() { return this.ws?.bufferedAmount || 0; }
     bin(b) {
       const ws = this.ws; if (ws?.readyState !== 1) return;
-      if (b[0] === 2 && ws.bufferedAmount > 1_500_000) { C.forceKey = true; return; } // drop video, never audio
+      if (b[0] === 2 && skipVideo(this, b[1] & 1, ws.bufferedAmount)) return; // drop video, never audio
       ws.send(b); ws.bytes += b.byteLength; this.check(ws);
     }
     text(o) { const ws = this.ws; if (ws?.readyState === 1) { const s = JSON.stringify(o); ws.send(s); ws.bytes += s.length; } }
@@ -660,15 +687,29 @@
     const p = C.peers.get(m.from);
     switch (m.t) {
       case 'hello': // a peer's media link (re)connected: bring it up to date
-        if (!p) return;
-        sendState(m.from); if (C.vcfg) C.link.text({ ...C.vcfg, to: m.from }); C.forceKey = true;
-        if (C.me > m.from && !p.pc) rtcStart(p, true);
+        if (p) greet(p); // not known yet: addPeer() greets them when 'peer_joined' arrives
         return;
       case 'state': if (p) { p.state = m; updateTile(p); } return;
       case 'vcfg': if (p) configureDecoder(p, m); return;
-      case 'keyreq': C.forceKey = true; return;
+      case 'keyreq': // they can't decode us: a keyframe, and our settings in case they missed them
+        C.forceKey = true; if (C.vcfg) C.link.text({ ...C.vcfg, to: m.from }); return;
       case 'rtc': if (p) onRtc(p, m); return;
     }
+  }
+
+  // Bring one peer up to date: our mic/camera state, video settings, a keyframe, a direct link.
+  function greet(p) {
+    if (!C?.link) return;
+    sendState(p.id); if (C.vcfg) C.link.text({ ...C.vcfg, to: p.id }); C.forceKey = true;
+    if (C.me > p.id && !p.pc) rtcStart(p, true);
+  }
+
+  // A backed-up link drops video until it has caught up, then resumes at a keyframe (deltas
+  // after a gap can't be decoded, so sending them would only waste the bandwidth).
+  function skipVideo(o, key, backlog) {
+    if (backlog > VIDEO_BACKLOG) { o.skipping = true; C.forceKey = true; return true; }
+    if (o.skipping && !key) return true;
+    o.skipping = false; return false;
   }
 
   // ---------- sending ----------
@@ -680,7 +721,7 @@
     let relay = false;
     for (const p of C.peers.values()) {
       if (p.direct && p.dc?.readyState === 'open') {
-        if (kind === 2 && p.dc.bufferedAmount > 1_000_000) { C.forceKey = true; continue; }
+        if (kind === 2 && skipVideo(p, key, p.dc.bufferedAmount)) continue;
         try { p.dc.send(b); } catch { relay = true; }
       } else relay = true;
     }
@@ -737,7 +778,7 @@
     const mode = C.screen ? SCREEN : C.cam ? CAM : null;
     if (!mode || !src || src.readyState < 2 || !src.videoWidth) return;
     if (C.screen && (C.vcount++ % Math.round(CAM.fps / SCREEN.fps))) return; // lower frame rate for screens
-    if (C.venc.encodeQueueSize > 2 || C.link?.backlog > 1_500_000) { C.forceKey = true; return; }
+    if (C.venc.encodeQueueSize > 2 || C.link?.backlog > VIDEO_BACKLOG) return; // not encoded = nothing missing
     const scale = Math.min(1, mode.maxW / src.videoWidth, mode.maxH / src.videoHeight);
     const w = Math.max(2, Math.round(src.videoWidth * scale / 2) * 2), h = Math.max(2, Math.round(src.videoHeight * scale / 2) * 2);
     const key = `${w}x${h}@${mode.bitrate}`;
@@ -745,13 +786,14 @@
       const cfg = { codec: C.codec, width: w, height: h, bitrate: mode.bitrate, framerate: mode.fps, latencyMode: 'realtime' };
       if (C.codec.startsWith('avc')) cfg.avc = { format: 'annexb' };
       try { C.venc.configure(cfg); } catch (e) { console.warn(e); return; }
-      C.vencCfg = key; C.vcanvas.width = w; C.vcanvas.height = h; C.forceKey = true;
+      C.vencCfg = key; C.vcanvas.width = w; C.vcanvas.height = h; C.forceKey = true; C.lastKey = -1e9; // new settings: key now
     }
     C.v2d.drawImage(src, 0, 0, w, h);
     const frame = new VideoFrame(C.vcanvas, { timestamp: Math.round(performance.now() * 1000) });
     C.vframes = (C.vframes || 0) + 1;
-    const keyFrame = C.forceKey || C.vframes % (mode.fps * 4) === 0;
-    C.forceKey = false;
+    const now = performance.now();
+    const keyFrame = (C.forceKey && now - (C.lastKey || -1e9) >= KEY_GAP) || C.vframes % (mode.fps * 4) === 0;
+    if (keyFrame) { C.forceKey = false; C.lastKey = now; }
     try { C.venc.encode(frame, { keyFrame }); } catch {} frame.close();
   }
 
@@ -920,6 +962,7 @@
     tile.addEventListener('dblclick', () => tile.requestFullscreen?.());
     if (!C.started) { C.started = Date.now(); stopTone(); }
     updateTile(p); updateInfo(); applyCallFrame(); // compact frame grows with the number of people
+    greet(p);
   }
   function removePeer(id) {
     const p = C?.peers.get(id); if (!p) return;
@@ -1241,6 +1284,7 @@
   // Called for effects arriving live (not when scrolling through history).
   function playFx(msg) {
     const mine = msg.from === me.username;
+    if (!mine && quiet()) return; // busy: nudges and winks don't interrupt
     if (msg.fx === 'nudge') {
       if (!mine && !POPOUT && !popoutAlive()) openPanel(msg.conv); // a nudge pops the conversation open
       else if (!mine && POPOUT) show(msg.conv);
