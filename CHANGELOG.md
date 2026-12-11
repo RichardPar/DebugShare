@@ -1,6 +1,6 @@
 # DebugShare – release notes
 
-## Unreleased
+## 0.1.1 — ESP32 flasher and status
 
 - **ESP32 flasher:** a new *ESP32* tab flashes a board plugged into your
   computer, using firmware from your computer or from DebugShare files. It
